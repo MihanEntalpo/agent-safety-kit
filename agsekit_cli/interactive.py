@@ -533,6 +533,7 @@ def _command_builders() -> Dict[str, CommandBuilder]:
         "config-example": build_config_example,
         "config-gen": build_config_gen,
         "config-edit": build_config_edit,
+        "config-tui": lambda session: ["config", "tui", *session.config_option()],
         "pip-upgrade": build_pip_upgrade,
         "check-new-version": build_check_new_version,
         "create-vm": build_create_vm,
@@ -618,6 +619,9 @@ def _resolve_interactive_entries(cli: click.Group) -> Dict[str, InteractiveComma
         label="config gen",
         help_text=tr("config_gen.command_help"),
     )
+    entries["config-tui"] = InteractiveCommandEntry(
+        key="config-tui", label="config tui", help_text=tr("config_tui.command_help"),
+    )
     return entries
 
 
@@ -629,7 +633,7 @@ def _select_command(cli: click.Group, builders: Dict[str, CommandBuilder], prese
     sections = [
         (
             tr("interactive.section_init_config"),
-            ["up", "prepare", "config-example", "config-gen", "config-edit", "pip-upgrade", "check-new-version", "status"],
+            ["up", "prepare", "config-example", "config-gen", "config-edit", "config-tui", "pip-upgrade", "check-new-version", "status"],
         ),
         (
             tr("interactive.section_virtual_machines"),

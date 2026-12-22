@@ -1,4 +1,4 @@
-# `config example` / `config gen` / `config edit`
+# `config example` / `config gen` / `config edit` / `config tui`
 
 These commands help you create an `agsekit` YAML config.
 
@@ -74,6 +74,16 @@ The former top-level commands `agsekit config-example` and `agsekit config-gen` 
 Opens the host-side configuration file resolved by `--config`, `CONFIG_PATH`, or the default `~/.config/agsekit/config.yaml`. If its parent directory does not yet exist, the command creates it so the editor can create the file.
 
 `EDITOR` is used when it is set and names an executable available on `PATH`; values with editor arguments, such as `EDITOR="code --wait"`, are supported. Without `EDITOR`, interactive mode offers the installed editors from `vim`, `vi`, `nano`, and `pico`. If none is available—or when prompts are disabled with `--non-interactive`—the command explains that `EDITOR` must be set. The editor always runs on the host, never in a VM.
+
+## `agsekit config tui [--config <path>]`
+
+Opens a full-screen YAML configuration editor in an interactive terminal. The path is resolved from `--config`, then `CONFIG_PATH`, then `~/.config/agsekit/config.yaml`. If the file is missing, the editor starts a new in-memory draft; it creates the file only when you save. Invalid but parseable configurations can be repaired. YAML syntax errors must first be fixed with `config edit`. `--non-interactive` and terminals without input are rejected.
+
+The navigation tree contains global settings, VMs, agents, and mounts. Mount entries show the source folder name; when names repeat, they show enough parent folders to distinguish the paths. Select an entry to edit it. The last item under VMs creates a VM configuration entry, and the last item under Agents adds an agent profile. F4 also adds an entry, F5 duplicates it, F6 renames an agent profile, and F8 deletes an entry. VM names cannot be renamed because existing Multipass VMs cannot be renamed. Referenced VMs require reassignment before deletion; deleting a referenced agent removes its allowlist references while keeping an empty allowlist restrictive. These actions change configuration only.
+
+F3 reviews a unified diff with secret-like values masked; use Reveal explicitly to inspect those values. F2 or Ctrl+S validates and saves. F7 reverts the draft; F10 asks whether to save, discard, or continue when there are unsaved changes. The footer shows localized keyboard shortcuts. Optional fields can be reset to their built-in defaults or inherited behavior. The agent form places type and version on one line; Exact version adds an editable version field. Agent bindings left unset apply to all current and future configured VMs; explicitly selected VMs apply only to the listed names. An absent agent proxy setting inherits its VM setting, while an explicit disabled setting overrides it. In the forwarding table, select a row to edit that rule in the fields below it.
+
+Saving uses the same YAML file as the other commands. It preserves comments and untouched fields, creates a timestamped backup, uses an atomic file replacement, and refuses to overwrite external edits unless you explicitly choose Overwrite. Saving forwarding rules may trigger an already-running portforward worker to reconcile tunnels. The editor never launches VMs, agents, mounts, backups, or network requests.
 
 ## See Also
 

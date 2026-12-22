@@ -86,6 +86,8 @@ agsekit config gen
 
 The wizard starts with the first VM, then offers agents, mounts, and optional global overrides.
 
+For a full-screen editor that can also update an existing configuration, run `agsekit config tui`. Review changes with F3 and save with F2. It edits YAML only; infrastructure changes remain separate CLI operations.
+
 If you want, you can copy the config template and edit it manually:
 
 ```shell

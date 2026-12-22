@@ -43,6 +43,8 @@ Recommended path:
 agsekit config gen
 ```
 
+You can also use `agsekit config tui` to create a new configuration or edit an existing one in a full-screen terminal interface. F2 saves after validation; editing alone does not create a file or apply VM changes.
+
 The wizard always starts with the first VM, then offers agents, mounts, and optional global overrides. You can skip optional sections such as bundles, agents, mounts, and global settings, but the first VM is mandatory.
 
 Alternative:

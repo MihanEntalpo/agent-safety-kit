@@ -1,5 +1,11 @@
 # Agent-Safety-Kit versions history
 
+## Unreleased - Terminal configuration editor
+
+* Added `agsekit config tui`, a full-screen Textual editor for global settings, VMs, agent profiles, mounts, and forwarding rules, with validation and a masked change preview
+* Added an independent round-trip YAML editing layer with entity operations, reference handling, external-change detection, backups, file locking, and atomic persistence
+* Made `addmount` and `removemount` use the same guarded configuration writer; VM names remain fixed because existing Multipass VMs cannot be renamed
+
 ## 1.8.0 - VM CPU/RAM reconciliation
 
 * Added `agsekit update-vm <vm>|--all-vms` to apply configured CPU and RAM to existing Multipass VMs, with confirmation before restarting a running VM and `--force` for automation

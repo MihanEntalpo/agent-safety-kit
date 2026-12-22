@@ -18,6 +18,7 @@
 - Backup loop: makes snapshots of the host directory while the agent is running.
 - Port forwarding: keeps SSH tunnels alive if they are configured.
 - Optional proxy layer: applies `proxychains` or `http_proxy` for installation and runtime.
+- Configuration editor: keeps a round-trip YAML draft in memory, validates it with the existing runtime loaders, and writes it under a shared lock with an atomic replacement and timestamped backup. The Textual interface depends on this reusable editing layer; infrastructure commands do not depend on Textual.
 
 ## Execution Flow
 

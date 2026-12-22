@@ -17,3 +17,6 @@ agsekit.egg-info/
 .aider*
 .agents.md
 tmp/
+nohup.out
+.serena/
+

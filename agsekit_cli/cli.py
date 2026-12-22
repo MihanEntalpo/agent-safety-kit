@@ -13,6 +13,7 @@ from .commands import non_interactive_option
 from .commands.config_gen import config_gen_command, config_gen_legacy_command
 from .commands.config_example import config_example_command, config_example_legacy_command
 from .commands.config_edit import config_edit_command
+from .commands.config_tui import config_tui_command
 from .commands.create_vm import create_vm_command, create_vms_command
 from .commands.addmount import addmount_command
 from .commands.removemount import removemount_command
@@ -125,6 +126,7 @@ def config_group() -> None:
 config_group.add_command(config_edit_command)
 config_group.add_command(config_example_command)
 config_group.add_command(config_gen_command)
+config_group.add_command(config_tui_command)
 
 
 def main() -> None:

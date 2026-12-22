@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
-import shutil
 from typing import Optional
 
 import click
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
+import io
+
+from ..config_editor.persistence import ConfigConflictError, write_config
 
 from . import debug_option, non_interactive_option
 from ..config import ConfigError, MountConfig, load_mounts_config, resolve_config_path
@@ -36,13 +37,6 @@ def _load_config_with_comments(config_path: Path) -> tuple[YAML, CommentedMap]:
     if not isinstance(loaded, CommentedMap):
         loaded = CommentedMap(loaded)
     return yaml, loaded
-
-
-def _backup_config(config_path: Path) -> Path:
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_path = config_path.with_name(f"{config_path.stem}-backup-{timestamp}.yaml")
-    shutil.copy2(config_path, backup_path)
-    return backup_path
 
 
 def _prompt_mount_choice(matches: list[tuple[int, MountConfig]]) -> tuple[int, MountConfig]:
@@ -133,6 +127,7 @@ def removemount_command(
         if not resolved_config_path.exists():
             raise click.ClickException(tr("config.file_not_found", path=resolved_config_path))
 
+        original_config_bytes = resolved_config_path.read_bytes()
         yaml, config_data = _load_config_with_comments(resolved_config_path)
         mounts_section = config_data.get("mounts")
         if mounts_section is None:
@@ -171,9 +166,12 @@ def removemount_command(
 
         del mounts_section[mount_index]
 
-        config_backup_path = _backup_config(resolved_config_path)
-        with resolved_config_path.open("w", encoding="utf-8") as handle:
-            yaml.dump(config_data, handle)
+        rendered = io.StringIO()
+        yaml.dump(config_data, rendered)
+        try:
+            config_backup_path = write_config(resolved_config_path, rendered.getvalue().encode("utf-8"), original_config_bytes)
+        except ConfigConflictError as exc:
+            raise click.ClickException(str(exc)) from exc
 
         click.echo(tr("removemount.backup_created", path=config_backup_path))
         click.echo(tr("removemount.removed", path=resolved_config_path))

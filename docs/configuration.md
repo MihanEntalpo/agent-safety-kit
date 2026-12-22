@@ -7,6 +7,8 @@ Also, in any `agsekit` command you can override the path to the config file when
 1. with the command-line argument `--config <path>`
 2. with the `CONFIG_PATH` environment variable
 
+To create or change this file without editing YAML manually, run `agsekit config tui` (or `agsekit config tui --config <path>`). The full-screen editor shows VMs, agents, mounts, defaults, access rules and network settings. It validates the draft before saving and leaves existing comments and unknown fields intact. See the [command reference](commands/config.md) for shortcuts, diff review, backups, and concurrent-edit handling. An existing Multipass VM cannot be renamed through this editor.
+
 ## Contents
 
 - [Full Example Config File with Comments](#full-example-config-file-with-comments)
