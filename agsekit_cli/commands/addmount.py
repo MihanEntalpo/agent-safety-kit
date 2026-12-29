@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
-import shutil
 from typing import Optional
 
 import click
 import questionary
-from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.error import YAMLError
 
 from . import debug_option, non_interactive_option
 from ..config import (
@@ -24,6 +20,7 @@ from ..config import (
     resolve_config_path,
 )
 from ..i18n import tr
+from ..config_edit import config_edit_lock, load_config_for_edit, save_config_edit
 from ..interactive import is_interactive_terminal
 from ..mounts import MountAlreadyMountedError, mount_directory, normalize_path
 from ..tui_prompts import (
@@ -247,32 +244,6 @@ def _resolve_target_and_vm(
         return chosen_target, chosen_vm
 
 
-def _load_config_with_comments(config_path: Path) -> tuple[YAML, CommentedMap]:
-    yaml = YAML()
-    yaml.preserve_quotes = True
-    yaml.indent(mapping=2, sequence=4, offset=2)
-    try:
-        with config_path.open("r", encoding="utf-8") as handle:
-            loaded = yaml.load(handle)
-    except YAMLError as exc:
-        raise click.ClickException(tr("addmount.config_parse_failed", path=config_path, error=exc)) from exc
-
-    if loaded is None:
-        return yaml, CommentedMap()
-    if not isinstance(loaded, dict):
-        raise click.ClickException(tr("config.root_not_mapping"))
-    if not isinstance(loaded, CommentedMap):
-        loaded = CommentedMap(loaded)
-    return yaml, loaded
-
-
-def _backup_config(config_path: Path) -> Path:
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_path = config_path.with_name(f"{config_path.stem}-backup-{timestamp}.yaml")
-    shutil.copy2(config_path, backup_path)
-    return backup_path
-
-
 @click.command(name="addmount", help=tr("addmount.command_help"))
 @non_interactive_option
 @click.argument("source_dir", required=False, type=click.Path(file_okay=False, path_type=Path))
@@ -348,7 +319,8 @@ def addmount_command(
         if not resolved_config_path.exists():
             raise click.ClickException(tr("config.file_not_found", path=resolved_config_path))
 
-        yaml, config_data = _load_config_with_comments(resolved_config_path)
+        resolved_config_path = resolved_config_path.resolve()
+        yaml, config_data, original = load_config_for_edit(resolved_config_path)
 
         try:
             vms = load_vms_config(config_data)
@@ -423,6 +395,30 @@ def addmount_command(
         allowed_agents_value = _resolve_allowed_agents(allowed_agents, interactive, available_agents)
         allowed_agents_text = ", ".join(allowed_agents_value) if allowed_agents_value else tr("addmount.allowed_agents_none")
 
+        mounts_section = config_data.get("mounts")
+        if mounts_section is None:
+            mounts_section = CommentedSeq()
+            config_data["mounts"] = mounts_section
+        if not isinstance(mounts_section, list):
+            raise click.ClickException(tr("config.mounts_not_list"))
+
+        mount_entry = CommentedMap()
+        mount_entry["source"] = str(source_dir)
+        mount_entry["vm"] = selected_vm
+        mount_entry["target"] = str(target_dir)
+        mount_entry["backup"] = str(backup_dir)
+        mount_entry["interval"] = interval_minutes
+        mount_entry["max_backups"] = max_backups_value
+        mount_entry["backup_clean_method"] = backup_clean_method_value
+        if allowed_agents_value is not None:
+            mount_entry["allowed_agents"] = list(allowed_agents_value)
+        mounts_section.append(mount_entry)
+
+        try:
+            load_mounts_config(config_data)
+        except ConfigError as exc:
+            raise click.ClickException(str(exc))
+
         click.echo(
             tr(
                 "addmount.summary",
@@ -444,29 +440,8 @@ def addmount_command(
                 click.echo(tr("addmount.cancelled"))
                 return
 
-        mounts_section = config_data.get("mounts")
-        if mounts_section is None:
-            mounts_section = CommentedSeq()
-            config_data["mounts"] = mounts_section
-        if not isinstance(mounts_section, list):
-            raise click.ClickException(tr("config.mounts_not_list"))
-
-        mount_entry = CommentedMap()
-        mount_entry["source"] = str(source_dir)
-        mount_entry["vm"] = selected_vm
-        mount_entry["target"] = str(target_dir)
-        mount_entry["backup"] = str(backup_dir)
-        mount_entry["interval"] = interval_minutes
-        mount_entry["max_backups"] = max_backups_value
-        mount_entry["backup_clean_method"] = backup_clean_method_value
-        if allowed_agents_value is not None:
-            mount_entry["allowed_agents"] = list(allowed_agents_value)
-        mounts_section.append(mount_entry)
-
-        config_backup_path = _backup_config(resolved_config_path)
-
-        with resolved_config_path.open("w", encoding="utf-8") as handle:
-            yaml.dump(config_data, handle)
+        with config_edit_lock(resolved_config_path, original) as locked_path:
+            config_backup_path = save_config_edit(locked_path, yaml, config_data, original)
 
         click.echo(tr("addmount.backup_created", path=config_backup_path))
         click.echo(tr("addmount.added", path=resolved_config_path))

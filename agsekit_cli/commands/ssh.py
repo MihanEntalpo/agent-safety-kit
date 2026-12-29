@@ -75,7 +75,16 @@ def _run_ssh_process(command: list[str], *, debug: bool = False) -> int:
     return return_code
 
 
-@click.command(name="ssh", context_settings={"ignore_unknown_options": True}, help=tr("ssh.command_help"))
+class SSHCommand(click.Command):
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        if "--" in args:
+            delimiter = args.index("--")
+            ctx.meta["ssh_remote_args"] = args[delimiter + 1:]
+            args = args[:delimiter]
+        return super().parse_args(ctx, args)
+
+
+@click.command(name="ssh", cls=SSHCommand, context_settings={"ignore_unknown_options": True}, help=tr("ssh.command_help"))
 @non_interactive_option
 @click.argument("vm_name", required=True)
 @click.argument("ssh_args", nargs=-1, type=click.UNPROCESSED)
@@ -125,22 +134,9 @@ def ssh_command(
         except MultipassError as exc:
             raise click.ClickException(str(exc))
 
-        ssh_args_list = list(ssh_args)
-        if "--" in ssh_args_list:
-            delimiter_index = ssh_args_list.index("--")
-            ssh_options = ssh_args_list[:delimiter_index]
-            ssh_command_args = ssh_args_list[delimiter_index + 1 :]
-            command = [
-                resolved_ssh_command(),
-                "-i",
-                str(key_path),
-                *ssh_options,
-                f"ubuntu@{ip_address}",
-                "--",
-                *ssh_command_args,
-            ]
-        else:
-            command = [resolved_ssh_command(), "-i", str(key_path), *ssh_args_list, f"ubuntu@{ip_address}"]
+        remote_args = click.get_current_context().meta.get("ssh_remote_args", [])
+        command = [resolved_ssh_command(), "-i", str(key_path), *ssh_args,
+                   f"ubuntu@{ip_address}", *remote_args]
         debug_log_command(command, enabled=debug)
         return_code = _run_ssh_process(command, debug=debug)
         if return_code != 0:

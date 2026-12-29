@@ -54,8 +54,18 @@
 
     - name: Download official Codex standalone installer
       ansible.builtin.command: >-
-        {{ proxychains_prefix }}curl -fsSL https://chatgpt.com/codex/install.sh
+        {{ proxychains_prefix }}curl -fsSL --max-time 60 https://chatgpt.com/codex/install.sh
         -o {{ codex_install_script }}
+      register: codex_download
+      failed_when: false
+      changed_when: codex_download.rc == 0
+
+    - name: Download the installer from the official Codex repository
+      ansible.builtin.command: >-
+        {{ proxychains_prefix }}curl -fsSL --max-time 60
+        https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh
+        -o {{ codex_install_script }}
+      when: codex_download.rc != 0
       changed_when: true
 
     - name: Install official Codex standalone package

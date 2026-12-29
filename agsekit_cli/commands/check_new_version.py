@@ -29,9 +29,9 @@ def check_new_version_command(config_path: Optional[str], non_interactive: bool,
     del debug
 
     resolved_path = resolve_config_path(Path(config_path) if config_path else None)
-    initialize_state(resolved_path)
-    manager = get_state_manager()
     try:
+        initialize_state(resolved_path)
+        manager = get_state_manager()
         latest = run_check_new_version(resolved_path)
     except (ConfigError, RuntimeError) as exc:
         raise click.ClickException(tr("check_new_version.failed", error=str(exc)))

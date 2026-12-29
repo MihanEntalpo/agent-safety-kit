@@ -1,11 +1,18 @@
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 import agsekit_cli.commands.ssh as ssh_module
 
 
-def test_ssh_command_uses_custom_ssh_keys_folder(monkeypatch, tmp_path):
+@pytest.mark.parametrize("args, options, remote", [
+    (["-N"], ["-N"], []),
+    (["--", "pwd"], [], ["pwd"]),
+    (["-t", "--", "ls", "--debug", "-l"], ["-t"], ["ls", "--debug", "-l"]),
+    (["-N", "-L", "8080:localhost:80"], ["-N", "-L", "8080:localhost:80"], []),
+])
+def test_ssh_command_uses_custom_ssh_keys_folder(monkeypatch, tmp_path, args, options, remote):
     ssh_dir = tmp_path / "custom-ssh"
     ssh_dir.mkdir()
     private_key = ssh_dir / "id_rsa"
@@ -30,7 +37,7 @@ def test_ssh_command_uses_custom_ssh_keys_folder(monkeypatch, tmp_path):
     )
 
     runner = CliRunner()
-    result = runner.invoke(ssh_module.ssh_command, ["--config", str(config_path), "agent", "-N"])
+    result = runner.invoke(ssh_module.ssh_command, ["--config", str(config_path), "agent", *args])
 
     assert result.exit_code == 0
-    assert commands == [(["ssh", "-i", str(private_key), "-N", "ubuntu@10.0.0.8"], False)]
+    assert commands == [(["ssh", "-i", str(private_key), *options, "ubuntu@10.0.0.8", *remote], False)]

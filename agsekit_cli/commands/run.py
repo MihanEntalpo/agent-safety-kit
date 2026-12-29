@@ -5,13 +5,14 @@ import shutil
 import secrets
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Callable, ContextManager, Optional, Sequence
 
 import click
 import questionary
 
-from ..backup import backup_once, clean_backups, find_previous_backup
+from ..backup import BackupLock, backup_once, clean_backups, find_previous_backup, _backup_lock_sleep_seconds
 from ..agents import (
     agent_command_sequence,
     build_agent_env,
@@ -33,6 +34,7 @@ from ..config import (
     load_mounts_config,
     load_vms_config,
     resolve_config_path,
+    validate_backup_paths,
 )
 from ..debug import debug_log_command, debug_log_result, debug_scope
 from ..host_tools import multipass_command
@@ -160,6 +162,9 @@ def _ensure_mount_registered_for_run(
     mounted_by_vm = load_multipass_mounts(debug=debug)
     if is_mount_registered(mount_entry, mounted_by_vm):
         return True
+    if any(target == mount_entry.target for _source, target in mounted_by_vm.get(mount_entry.vm_name, set())):
+        raise MultipassError(tr("run.mount_conflict", source=mount_entry.source,
+                                 vm=mount_entry.vm_name, target=mount_entry.target))
 
     if auto_mount:
         should_mount = True
@@ -181,6 +186,9 @@ def _ensure_mount_registered_for_run(
     try:
         mount_directory(mount_entry)
     except MountAlreadyMountedError:
+        if not is_mount_registered(mount_entry, load_multipass_mounts(debug=debug)):
+            raise MultipassError(tr("run.mount_conflict", source=mount_entry.source,
+                                     vm=mount_entry.vm_name, target=mount_entry.target))
         return True
 
     click.echo(
@@ -223,8 +231,8 @@ def _apply_direct_http_proxy_env(env_vars: dict, http_proxy: HttpProxyConfig) ->
     help=tr("config.option_path"),
 )
 @click.option("--disable-backups", is_flag=True, help=tr("run.option_disable_backups"))
-@click.option("--first-backup", "first_backup_override", flag_value=True, default=None, help=tr("run.option_first_backup"))
-@click.option("--no-first-backup", "first_backup_override", flag_value=False, help=tr("run.option_no_first_backup"))
+@click.option("--first-backup/--no-first-backup", "first_backup_override", default=None,
+              help=tr("run.option_first_backup"))
 @click.option("--auto-mount", is_flag=True, help=tr("run.option_auto_mount"))
 @click.option(
     "--workdir",
@@ -489,18 +497,25 @@ def run_command(
                             click.echo(tr("run.backup_before_start", mount_name=mount_entry.source.name))
                         else:
                             click.echo(tr("run.first_backup", mount_name=mount_entry.source.name))
-                        backup_once(
-                            mount_entry.source,
-                            mount_entry.backup,
-                            show_progress=True,
-                            announce_snapshot_created=False,
-                        )
-                    removed = clean_backups(
-                        mount_entry.backup,
-                        mount_entry.max_backups,
-                        mount_entry.backup_clean_method,
-                        interval_minutes=mount_entry.interval_minutes,
-                    )
+                        try:
+                            validate_backup_paths(mount_entry.source, mount_entry.backup)
+                            with BackupLock(mount_entry.backup, sleep_seconds=_backup_lock_sleep_seconds()):
+                                backup_once(
+                                    mount_entry.source,
+                                    mount_entry.backup,
+                                    show_progress=True,
+                                    announce_snapshot_created=False,
+                                    use_lock=False,
+                                )
+                                clean_backups(
+                                    mount_entry.backup,
+                                    mount_entry.max_backups,
+                                    mount_entry.backup_clean_method,
+                                    interval_minutes=mount_entry.interval_minutes,
+                                    use_lock=False,
+                                )
+                        except (ConfigError, ValueError, OSError) as exc:
+                            raise click.ClickException(str(exc))
                     skip_first_repeated_backup = True
 
                 if not disable_backups:
@@ -513,16 +528,45 @@ def run_command(
                                 destination=mount_entry.backup,
                             )
                         )
-                    backup_process = start_backup_process(
-                        mount_entry, _cli_entry_path(), skip_first=skip_first_repeated_backup, debug=debug
-                    )
+                    try:
+                        backup_process = start_backup_process(
+                            mount_entry, _cli_entry_path(), skip_first=skip_first_repeated_backup, debug=debug
+                        )
+                    except (OSError, ConfigError) as exc:
+                        raise click.ClickException(tr("backup.job_failed", source=mount_entry.source, error=exc))
+
+            backup_monitor_stop = threading.Event()
+            backup_failed = threading.Event()
+            backup_failure_code = None
+
+            def check_backup_process():
+                nonlocal backup_failure_code
+                if backup_process is None:
+                    return
+                code = backup_process.poll()
+                if code is not None and not backup_failed.is_set():
+                    backup_failure_code = code
+                    backup_failed.set()
+                    click.echo(tr("run.background_backup_failed", code=code,
+                                  path=backup_destination / "backup.log"), err=True)
+
+            def monitor_backups():
+                while not backup_monitor_stop.wait(0.5):
+                    check_backup_process()
+                    if backup_failed.is_set():
+                        return
+
+            backup_monitor = None
+            if backup_process is not None:
+                backup_monitor = threading.Thread(target=monitor_backups, daemon=True)
+                backup_monitor.start()
 
             exit_code = 0
             version_check_stop_event = start_periodic_version_check_thread(resolved_path, debug=debug)
 
             try:
                 run_in_vm_kwargs = {
-                    "proxychains": None if effective_http_proxy is not None else proxychains_override,
+                    "proxychains": proxychains_override,
                     "debug": debug,
                 }
                 if effective_http_proxy is not None and not effective_http_proxy.is_direct():
@@ -544,17 +588,30 @@ def run_command(
             finally:
                 if version_check_stop_event is not None:
                     version_check_stop_event.set()
+                backup_monitor_stop.set()
+                if backup_monitor is not None:
+                    backup_monitor.join()
                 if backup_process:
-                    backup_process.terminate()
+                    if backup_failed.is_set():
+                        # Full-screen agents may have hidden the live warning.
+                        click.echo(tr("run.background_backup_failed", code=backup_failure_code,
+                                      path=backup_destination / "backup.log"), err=True)
+                    else:
+                        check_backup_process()
+                    if not backup_failed.is_set():
+                        backup_process.terminate()
                     try:
                         backup_process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         backup_process.kill()
+                        backup_process.wait()
 
                     log_file = getattr(backup_process, "log_file", None)
                     if log_file:
                         log_file.close()
 
+    if backup_failed.is_set() and exit_code == 0:
+        raise SystemExit(1)
     if exit_code != 0:
         click.echo(tr("run.error", cmd=agent_command))
         raise SystemExit(exit_code)

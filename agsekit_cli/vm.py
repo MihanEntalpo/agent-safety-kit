@@ -220,6 +220,37 @@ def _resource_size_matches(actual: Optional[int], expected: Optional[int]) -> bo
     return (delta / max(expected, 1)) <= RESOURCE_SIZE_RELATIVE_TOLERANCE
 
 
+def _get_vm_resource_setting(name: str, key: str) -> str:
+    setting = f"local.{name}.{key}"
+    command = [multipass_command(), "get", setting]
+    debug_log_command(command)
+    result = run_multipass_subprocess(command, check=False, capture_output=True)
+    debug_log_result(result)
+    value = result.stdout.strip()
+    if result.returncode != 0 or not value:
+        raise MultipassError(tr("vm.resource_read_failed", setting=setting, details=result.stderr.strip()))
+    return value
+
+
+def _cpu_and_memory(
+    name: str, entry: Dict[str, object], runtime: Optional[Dict[str, object]]
+) -> tuple[Optional[str], Optional[int]]:
+    cpus = _extract_cpu_count(entry, runtime)
+    memory = _extract_ram_bytes(entry, runtime)
+    # Multipass omits runtime resource statistics for stopped instances.
+    if str(entry.get("state", "")).lower() == "stopped":
+        if cpus is None:
+            cpus = _get_vm_resource_setting(name, "cpus")
+            if not cpus.isdigit():
+                raise MultipassError(tr("vm.resource_read_failed", setting=f"local.{name}.cpus", details=cpus))
+        if memory is None:
+            value = _get_vm_resource_setting(name, "memory")
+            memory = to_bytes(value)
+            if memory is None:
+                raise MultipassError(tr("vm.resource_read_failed", setting=f"local.{name}.memory", details=value))
+    return cpus, memory
+
+
 def compare_vm(
     raw_info: str,
     name: str,
@@ -236,8 +267,7 @@ def compare_vm(
 
     runtime_entry = runtime_info or _fetch_runtime_info_entry(name)
 
-    current_cpus = _extract_cpu_count(entry, runtime_entry)
-    current_mem = _extract_ram_bytes(entry, runtime_entry)
+    current_cpus, current_mem = _cpu_and_memory(name, entry, runtime_entry)
     current_disk = _extract_disk_bytes(entry, runtime_entry)
 
     expected_mem = to_bytes(expected_mem_raw)
@@ -457,8 +487,7 @@ def ensure_resize_resources_available(existing_info: str, vm_config: VmConfig) -
     if entry is None:
         return
     runtime = _fetch_runtime_info_entry(vm_config.name)
-    current_cpus = _extract_cpu_count(entry, runtime)
-    current_mem = _extract_ram_bytes(entry, runtime)
+    current_cpus, current_mem = _cpu_and_memory(vm_config.name, entry, runtime)
     expected_mem = to_bytes(vm_config.ram)
     if current_cpus is None or current_mem is None or expected_mem is None:
         # Multipass still validates the setting. Do not invent a capacity

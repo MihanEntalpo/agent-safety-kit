@@ -14,13 +14,14 @@ def test_backup_repeated_runs_immediately_and_respects_interval(monkeypatch, cap
     calls = []
     clean_calls = []
     source_dir = tmp_path / "src"
+    source_dir.mkdir()
     dest_dir = tmp_path / "dst"
 
     def fake_backup_once(source_dir: Path, dest_dir: Path, extra_excludes=None, **_kwargs):
         calls.append((source_dir, dest_dir, tuple(extra_excludes or ())))
 
     def fake_clean_backups(
-        dest_dir: Path, keep: int, method: str, *, interval_minutes: int = 5, on_remove=None
+        dest_dir: Path, keep: int, method: str, *, interval_minutes: int = 5, on_remove=None, use_lock=True
     ):
         clean_calls.append((dest_dir, keep, method, interval_minutes))
         return []
@@ -60,13 +61,14 @@ def test_backup_repeated_can_skip_first(monkeypatch, capsys, tmp_path):
     calls = []
     clean_calls = []
     source_dir = tmp_path / "src"
+    source_dir.mkdir()
     dest_dir = tmp_path / "dst"
 
     def fake_backup_once(source_dir: Path, dest_dir: Path, extra_excludes=None, **_kwargs):
         calls.append((source_dir, dest_dir, tuple(extra_excludes or ())))
 
     def fake_clean_backups(
-        dest_dir: Path, keep: int, method: str, *, interval_minutes: int = 5, on_remove=None
+        dest_dir: Path, keep: int, method: str, *, interval_minutes: int = 5, on_remove=None, use_lock=True
     ):
         clean_calls.append((dest_dir, keep, method, interval_minutes))
         return []

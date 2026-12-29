@@ -291,6 +291,9 @@ function Invoke-Python {
     } else {
         & $PythonCommand @Arguments
     }
+    if ($LASTEXITCODE -ne 0) {
+        Die "Python command failed with exit code $LASTEXITCODE."
+    }
 }
 
 function Ensure-UserPath {
@@ -696,9 +699,11 @@ Write-Host "Installing package: $Package"
 
 # Upgrade pip inside the venv first so wheel/install behavior is current.
 & $VenvPython -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { Die "pip upgrade failed with exit code $LASTEXITCODE." }
 
 # Install or upgrade the requested package into the venv.
 & $VenvPython -m pip install --upgrade $Package
+if ($LASTEXITCODE -ne 0) { Die "agsekit package installation failed with exit code $LASTEXITCODE." }
 
 if (-not (Test-Path $AgsekitExe)) {
     Die "agsekit executable was not found at $AgsekitExe after installation."

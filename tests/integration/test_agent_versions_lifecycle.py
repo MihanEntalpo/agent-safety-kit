@@ -17,7 +17,8 @@ from tests.integration.utils import random_vm_name, require_host_tools, run_cli,
 
 pytestmark = pytest.mark.host_integration
 
-_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$")
+# Only stable releases are eligible. npm also lists platform-specific builds.
+_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _FAST_AGENT_TYPES = (
     "aider",
     "qwen",
@@ -119,11 +120,6 @@ def _alternate_versions() -> Dict[str, str]:
             DEFAULT_AGENT_VERSIONS["codex-glibc-prebuilt"],
             prefix="codex-glibc-rust-v",
         ),
-        "codex-glibc": _previous_github_release_version(
-            "openai/codex",
-            DEFAULT_AGENT_VERSIONS["codex-glibc"],
-            prefix="rust-v",
-        ),
     }
 
 
@@ -135,8 +131,7 @@ def _instance_exists(name: str) -> bool:
 def _delete_if_exists(name: str) -> None:
     if not _instance_exists(name):
         return
-    run_cmd(["multipass", "delete", name], check=False)
-    run_cmd(["multipass", "purge"], check=False)
+    run_cmd(["multipass", "delete", "--purge", name], check=False)
 
 
 def _launch_vm(name: str) -> None:
@@ -248,7 +243,12 @@ def test_install_agents_pins_default_versions_and_reinstalls_requested_ones(tmp_
 def test_codex_glibc_clone_uses_requested_tag_without_waiting_for_full_build(tmp_path: Path) -> None:
     vm_name = random_vm_name("it-codex-glibc-version")
     config_path = tmp_path / "config-codex-glibc.yaml"
-    requested_version = _alternate_versions()["codex-glibc"]
+    tags = run_cmd(
+        ["git", "ls-remote", "--tags", "--refs", "https://github.com/openai/codex.git", "refs/tags/rust-v*"]
+    )
+    versions = _sorted_semvers(line.split("refs/tags/rust-v", 1)[-1] for line in tags.stdout.splitlines())
+    default = _parse_semver(DEFAULT_AGENT_VERSIONS["codex-glibc"])
+    requested_version = [version for version in versions if _parse_semver(version) < default][-1]
     _delete_if_exists(vm_name)
     try:
         _write_agents_config(

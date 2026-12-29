@@ -13,6 +13,8 @@ from typing import Callable, Optional
 import pytest
 import yaml
 
+from agsekit_cli.backup import write_inode_snapshot
+
 
 pytestmark = pytest.mark.host_integration
 
@@ -128,6 +130,7 @@ def _seed_snapshot_dirs(backup_dir: Path, count: int, interval_minutes: int = 5)
     for index in range(count):
         name = (base + timedelta(minutes=index * interval_minutes)).strftime("%Y%m%d-%H%M%S")
         (backup_dir / name).mkdir(parents=True, exist_ok=True)
+        write_inode_snapshot(backup_dir / name)
         names.append(name)
     return names
 

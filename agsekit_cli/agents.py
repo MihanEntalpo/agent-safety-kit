@@ -18,6 +18,7 @@ from .config import (
     load_mounts_config,
     load_vms_config,
     resolve_config_path,
+    validate_backup_paths,
 )
 from .debug import debug_log_command, debug_log_result
 from .host_tools import multipass_command
@@ -187,46 +188,50 @@ def run_in_vm(
     agent_cls = get_agent_class_for_runtime_binary(agent_command[0])
     effective_proxychains = resolve_proxychains(vm, proxychains)
 
-    wrapper_command: List[str] = [
-        RUN_AGENT_RUNNER_PATH,
-        "--workdir",
-        str(workdir),
-        "--binary",
-        agent_command[0],
-    ]
-    if agent_cls.needs_nvm():
-        wrapper_command.append("--load-nvm")
-    for key, value in env_vars.items():
-        wrapper_command.extend(["--env", f"{key}={value}"])
-    if effective_proxychains:
-        wrapper_command.extend(["--proxychains", effective_proxychains])
-    if http_proxy is not None:
-        effective_pool = http_proxy_port_pool or HttpProxyPortPoolConfig()
-        wrapper_command.extend(_http_proxy_runner_args(http_proxy, effective_pool))
-    wrapper_command.append("--")
-    wrapper_command.extend(agent_command)
+    def build_command(environment: Dict[str, str]) -> List[str]:
+        wrapper_command: List[str] = [
+            RUN_AGENT_RUNNER_PATH,
+            "--workdir",
+            str(workdir),
+            "--binary",
+            agent_command[0],
+        ]
+        if agent_cls.needs_nvm():
+            wrapper_command.append("--load-nvm")
+        for key, value in environment.items():
+            wrapper_command.extend(["--env", f"{key}={value}"])
+        if effective_proxychains:
+            wrapper_command.extend(["--proxychains", effective_proxychains])
+        if http_proxy is not None:
+            effective_pool = http_proxy_port_pool or HttpProxyPortPoolConfig()
+            wrapper_command.extend(_http_proxy_runner_args(http_proxy, effective_pool))
+        wrapper_command.append("--")
+        wrapper_command.extend(agent_command)
 
-    fallback_shell_command = build_shell_command(workdir, agent_command, env_vars)
-    if http_proxy is not None:
-        effective_pool = http_proxy_port_pool or HttpProxyPortPoolConfig()
-        fallback_shell_command = _http_proxy_wrapped_shell_command(
-            fallback_shell_command,
-            http_proxy,
-            effective_pool,
-        )
-    if effective_proxychains:
-        fallback_shell_command = (
-            f"bash {shlex.quote(PROXYCHAINS_RUNNER_PATH)} --proxy {shlex.quote(effective_proxychains)} -- "
-            f"bash -lc {shlex.quote(fallback_shell_command)}"
-        )
+        fallback_shell_command = build_shell_command(workdir, agent_command, environment)
+        if http_proxy is not None:
+            effective_pool = http_proxy_port_pool or HttpProxyPortPoolConfig()
+            fallback_shell_command = _http_proxy_wrapped_shell_command(
+                fallback_shell_command,
+                http_proxy,
+                effective_pool,
+            )
+        if effective_proxychains:
+            fallback_shell_command = (
+                f"bash {shlex.quote(PROXYCHAINS_RUNNER_PATH)} --proxy {shlex.quote(effective_proxychains)} -- "
+                f"bash -lc {shlex.quote(fallback_shell_command)}"
+            )
 
-    remote_command = (
-        f"if [ -x {shlex.quote(RUN_AGENT_RUNNER_PATH)} ]; then "
-        f"exec {shlex.join(wrapper_command)}; "
-        f"else {fallback_shell_command}; fi"
-    )
-    command = [multipass_command(), "exec", vm.name, "--", "bash", "-lc", remote_command]
-    debug_log_command(command, enabled=debug)
+        remote_command = (
+            f"if [ -x {shlex.quote(RUN_AGENT_RUNNER_PATH)} ]; then "
+            f"exec {shlex.join(wrapper_command)}; "
+            f"else {fallback_shell_command}; fi"
+        )
+        return [multipass_command(), "exec", vm.name, "--", "bash", "-lc", remote_command]
+
+    command = build_command(env_vars)
+    if debug:
+        debug_log_command(build_command({key: "<redacted>" for key in env_vars}), enabled=True)
     result = subprocess.run(command, check=False)
     debug_log_result(result, enabled=debug)
     return int(result.returncode)
@@ -296,6 +301,7 @@ def start_backup_process(
     if skip_first:
         command.append("--skip-first")
 
+    validate_backup_paths(mount.source, mount.backup)
     mount.backup.mkdir(parents=True, exist_ok=True)
     log_file = open(mount.backup / "backup.log", "a", buffering=1)
 
@@ -304,7 +310,11 @@ def start_backup_process(
         env["AGSEKIT_BACKUP_LOCK_QUIET"] = "1"
 
     debug_log_command(command, enabled=debug)
-    process = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT, env=env)
+    try:
+        process = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT, env=env)
+    except BaseException:
+        log_file.close()
+        raise
     process.log_file = log_file  # type: ignore[attr-defined]
     return process
 

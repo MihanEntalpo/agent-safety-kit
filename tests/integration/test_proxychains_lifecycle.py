@@ -112,8 +112,7 @@ def _instance_exists(name: str) -> bool:
 def _delete_if_exists(name: str) -> None:
     if not _instance_exists(name):
         return
-    _run(["multipass", "delete", name], check=False)
-    _run(["multipass", "purge"], check=False)
+    _run(["multipass", "delete", "--purge", name], check=False)
 
 
 def _write_config(

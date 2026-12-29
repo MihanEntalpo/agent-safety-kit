@@ -1,48 +1,19 @@
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
-import shutil
 from typing import Optional
 
 import click
-from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
-from ruamel.yaml.error import YAMLError
 
 from . import debug_option, non_interactive_option
 from ..config import ConfigError, MountConfig, load_mounts_config, resolve_config_path
 from ..i18n import tr
+from ..config_edit import config_edit_lock, load_config_for_edit, save_config_edit
 from ..interactive import is_interactive_terminal
 from ..mounts import normalize_path, umount_directory
 from ..vm import MultipassError
 from ..debug import debug_scope
-
-
-def _load_config_with_comments(config_path: Path) -> tuple[YAML, CommentedMap]:
-    yaml = YAML()
-    yaml.preserve_quotes = True
-    yaml.indent(mapping=2, sequence=4, offset=2)
-    try:
-        with config_path.open("r", encoding="utf-8") as handle:
-            loaded = yaml.load(handle)
-    except YAMLError as exc:
-        raise click.ClickException(tr("removemount.config_parse_failed", path=config_path, error=exc)) from exc
-
-    if loaded is None:
-        return yaml, CommentedMap()
-    if not isinstance(loaded, dict):
-        raise click.ClickException(tr("config.root_not_mapping"))
-    if not isinstance(loaded, CommentedMap):
-        loaded = CommentedMap(loaded)
-    return yaml, loaded
-
-
-def _backup_config(config_path: Path) -> Path:
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_path = config_path.with_name(f"{config_path.stem}-backup-{timestamp}.yaml")
-    shutil.copy2(config_path, backup_path)
-    return backup_path
 
 
 def _prompt_mount_choice(matches: list[tuple[int, MountConfig]]) -> tuple[int, MountConfig]:
@@ -133,7 +104,8 @@ def removemount_command(
         if not resolved_config_path.exists():
             raise click.ClickException(tr("config.file_not_found", path=resolved_config_path))
 
-        yaml, config_data = _load_config_with_comments(resolved_config_path)
+        resolved_config_path = resolved_config_path.resolve()
+        yaml, config_data, original = load_config_for_edit(resolved_config_path)
         mounts_section = config_data.get("mounts")
         if mounts_section is None:
             raise click.ClickException(tr("removemount.none_configured"))
@@ -163,17 +135,14 @@ def removemount_command(
                 click.echo(tr("removemount.cancelled"))
                 return
 
-        try:
-            umount_directory(selected_mount)
-        except MultipassError as exc:
-            raise click.ClickException(str(exc))
-        click.echo(tr("mounts.unmounted", vm_name=selected_mount.vm_name, target=selected_mount.target))
-
-        del mounts_section[mount_index]
-
-        config_backup_path = _backup_config(resolved_config_path)
-        with resolved_config_path.open("w", encoding="utf-8") as handle:
-            yaml.dump(config_data, handle)
+        with config_edit_lock(resolved_config_path, original) as locked_path:
+            try:
+                umount_directory(selected_mount)
+            except MultipassError as exc:
+                raise click.ClickException(str(exc))
+            click.echo(tr("mounts.unmounted", vm_name=selected_mount.vm_name, target=selected_mount.target))
+            del mounts_section[mount_index]
+            config_backup_path = save_config_edit(locked_path, yaml, config_data, original)
 
         click.echo(tr("removemount.backup_created", path=config_backup_path))
         click.echo(tr("removemount.removed", path=resolved_config_path))

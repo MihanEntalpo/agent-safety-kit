@@ -65,14 +65,14 @@ Cleanup is started after each backup cycle.
 ## `backup-repeated-mount`
 
 ```shell
-agsekit backup-repeated-mount --mount <path> [--config <path>]
+agsekit backup-repeated-mount [--mount <path>] [--vm <name>] [--mount-target <path>] [--config <path>]
 ```
 
 Resolves paths and policy from the configured mount entry.
 
 Arguments:
 
-- `--mount <path>` - `mounts[].source` for which backups should be started. If there is one mount in the config, the argument can be omitted. If there are several mounts, the argument is required.
+- `--mount <path>` - `mounts[].source` for which backups should be started. The source may be omitted when one backup chain matches. If the selection is ambiguous, an interactive terminal offers a numbered list, and non-interactive usage requires an explicit selection. Use `--vm` and/or `--mount-target` to distinguish different destinations for the same source.
 - `--config <path>` - path to the YAML config. If not specified, `CONFIG_PATH` or `~/.config/agsekit/config.yaml` is used.
 
 The found mount provides:
@@ -97,21 +97,23 @@ Arguments:
 
 - `--config <path>` - path to the YAML config. If not specified, `CONFIG_PATH` or `~/.config/agsekit/config.yaml` is used.
 
-For each `mounts[]` entry, its `source`, `backup`, `interval`, `max_backups`, `backup_clean_method`, and `first_backup` parameters are used.
+Identical source/destination pairs with matching retention settings share one worker. If any worker fails, the command stops the other loops after their current operation and exits with an error.
 
 Cleanup is started after each backup cycle in each started loop.
 
 ## `backup-clean`
 
+Even with `keep=0`, both methods remove only [recognized snapshots](../backups.md#cleanup-policies). Unrelated directories and symlinks stay in place.
+
 ```shell
-agsekit backup-clean <mount_source> [<keep>] [<method>] [--config <path>]
+agsekit backup-clean [<mount_source>] [<keep>] [<method>] [--vm <name>] [--mount-target <path>] [--config <path>]
 ```
 
 Cleans old snapshots by `tail` or `thin` policy.
 
 Arguments:
 
-- `<mount_source>` - source mount folder, that is, the value of `mounts[].source`.
+- `<mount_source>` - source mount folder, that is, the value of `mounts[].source`. Selection uses the same rules and options as `backup-repeated-mount`. An ambiguous non-interactive invocation exits before removing any snapshots.
 - `<keep>` - how many snapshots to keep. Default: `50`. This value is set by the command argument and is not taken from `mounts[].max_backups`.
 - `<method>` - cleanup method: `thin` or `tail`. Default: `thin`. This value is set by the command argument and is not taken from `mounts[].backup_clean_method`.
 - `--config <path>` - path to the YAML config. If not specified, `CONFIG_PATH` or `~/.config/agsekit/config.yaml` is used.

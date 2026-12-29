@@ -24,6 +24,7 @@ def test_down_stops_all_vms_when_no_agents_running(monkeypatch, tmp_path):
     daemon_calls = []
 
     monkeypatch.setattr(down_module, "ensure_multipass_available", lambda: None)
+    monkeypatch.setattr(down_module, "_read_vm_state", lambda *_args, **_kwargs: "running")
     monkeypatch.setattr(down_module, "_collect_running_configured_agents", lambda vm_names, agents: [])
     monkeypatch.setattr(down_module, "stop_portforward_daemon", lambda announce=False: daemon_calls.append(announce))
     monkeypatch.setattr(
@@ -45,6 +46,7 @@ def test_down_requires_confirmation_in_non_interactive_when_agents_running(monke
     _write_config(config_path, ["agent-vm"])
 
     monkeypatch.setattr(down_module, "ensure_multipass_available", lambda: None)
+    monkeypatch.setattr(down_module, "_read_vm_state", lambda *_args, **_kwargs: "running")
     monkeypatch.setattr(
         down_module,
         "_collect_running_configured_agents",
@@ -69,6 +71,7 @@ def test_down_cancels_when_user_rejects_confirmation(monkeypatch, tmp_path):
     daemon_calls = []
 
     monkeypatch.setattr(down_module, "ensure_multipass_available", lambda: None)
+    monkeypatch.setattr(down_module, "_read_vm_state", lambda *_args, **_kwargs: "running")
     monkeypatch.setattr(
         down_module,
         "_collect_running_configured_agents",
@@ -100,6 +103,7 @@ def test_down_force_skips_confirmation(monkeypatch, tmp_path):
     daemon_calls = []
 
     monkeypatch.setattr(down_module, "ensure_multipass_available", lambda: None)
+    monkeypatch.setattr(down_module, "_read_vm_state", lambda *_args, **_kwargs: "running")
     monkeypatch.setattr(
         down_module,
         "_collect_running_configured_agents",

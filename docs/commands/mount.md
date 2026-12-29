@@ -179,3 +179,5 @@ Action order:
 - [Configuration](../configuration.md)
 - [Backups](../backups.md)
 - [run](run.md)
+
+Both `addmount` and `removemount` preserve unique timestamped YAML backups and use an atomic replacement preserving file permissions. Concurrent changes detected after the dialog cause an error and require retrying. `addmount` validates the resulting backup paths before saving.

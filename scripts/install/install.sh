@@ -120,18 +120,45 @@ find_python() {
     FOUND_UNSUPPORTED_BIN=""
     FOUND_UNSUPPORTED_VERSION=""
 
-    for PYTHON_CANDIDATE in python3 python; do
+    for PYTHON_CANDIDATE in python3 python /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
         PYTHON_PATH=$(command -v "$PYTHON_CANDIDATE" 2>/dev/null || printf '')
         if [ -z "$PYTHON_PATH" ]; then
             continue
         fi
 
-        CANDIDATE_VERSION=$("$PYTHON_PATH" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || printf '')
+        # Resolve both activated venvs and version-manager shims to the base
+        # executable. Never store a shim or a project venv as our interpreter.
+        BASE_PYTHON=$("$PYTHON_PATH" -I -c '
+import os
+import sys
+
+candidates = [getattr(sys, "_base_executable", None) or sys.executable]
+# Older Python versions can report a copied venv executable as the base.
+if sys.prefix != sys.base_prefix:
+    names = ["python%d.%d" % sys.version_info[:2], "python3", "python"]
+    candidates.extend(os.path.join(sys.base_prefix, "bin", name) for name in names)
+for candidate in candidates:
+    path = os.path.realpath(candidate)
+    if sys.prefix != sys.base_prefix and os.path.commonpath([os.path.realpath(sys.prefix), path]) == os.path.realpath(sys.prefix):
+        continue
+    if os.path.isfile(path) and os.access(path, os.X_OK):
+        print(path)
+        break
+' 2>/dev/null || printf '')
+        if [ -z "$BASE_PYTHON" ] || [ ! -x "$BASE_PYTHON" ]; then
+            continue
+        fi
+        if ! "$BASE_PYTHON" -I -c 'import sys; raise SystemExit(0 if sys.prefix == sys.base_prefix else 1)' >/dev/null 2>&1; then
+            continue
+        fi
+        PYTHON_PATH=$BASE_PYTHON
+
+        CANDIDATE_VERSION=$("$PYTHON_PATH" -I -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || printf '')
         if [ -z "$CANDIDATE_VERSION" ]; then
             continue
         fi
 
-        if "$PYTHON_PATH" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+        if "$PYTHON_PATH" -I -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
             PYTHON_BIN=$PYTHON_PATH
             PYTHON_VERSION=$CANDIDATE_VERSION
             return 0
@@ -211,9 +238,9 @@ install_python_on_macos() {
 ensure_python() {
     if find_python; then
         return 0
+    else
+        FIND_PYTHON_STATUS=$?
     fi
-
-    FIND_PYTHON_STATUS=$?
     if [ "$FIND_PYTHON_STATUS" -eq 2 ]; then
         die "Python 3.9+ is required; found Python $PYTHON_VERSION at $PYTHON_BIN. Install Python 3.9 or newer first, then rerun this installer."
     fi
@@ -236,9 +263,9 @@ ensure_python() {
 
     if find_python; then
         return 0
+    else
+        FIND_PYTHON_STATUS=$?
     fi
-
-    FIND_PYTHON_STATUS=$?
     if [ "$FIND_PYTHON_STATUS" -eq 2 ]; then
         die "Automatic Python installation completed, but the detected Python version is still unsupported: $PYTHON_VERSION"
     fi
@@ -246,12 +273,43 @@ ensure_python() {
     die "Automatic Python installation completed, but Python 3.9+ is still not available in PATH. Open a new shell and rerun this installer."
 }
 
+# Compare the actual interpreter, including its base executable and version.
+python_identity() {
+    "$1" -I -c 'import os, sys; print(os.path.realpath(getattr(sys, "_base_executable", sys.executable))); print(sys.version.split()[0])'
+}
+
+rollback_venv() {
+    status=$?
+    trap - EXIT
+    if [ -n "${VENV_ROLLBACK_DIR:-}" ]; then
+        if [ "$status" -ne 0 ]; then
+            rm -rf -- "$VENV_PATH"
+            mv "$VENV_ROLLBACK_DIR/venv" "$VENV_PATH"
+        fi
+        rm -rf -- "$VENV_ROLLBACK_DIR"
+    fi
+    exit "$status"
+}
+
 create_or_update_venv() {
     mkdir -p "$INSTALL_ROOT"
+    VENV_PYTHON="$VENV_PATH/bin/python"
+    EXPECTED_PYTHON_ID=$(python_identity "$PYTHON_BIN")
+    if [ -e "$VENV_PATH" ] || [ -L "$VENV_PATH" ]; then
+        CURRENT_PYTHON_ID=$(python_identity "$VENV_PYTHON" 2>/dev/null || true)
+        if [ "$CURRENT_PYTHON_ID" != "$EXPECTED_PYTHON_ID" ] ||
+           ! "$VENV_PYTHON" -I -c 'import sys, pip; assert sys.prefix != sys.base_prefix' 2>/dev/null; then
+            VENV_ROLLBACK_DIR=$(mktemp -d "$INSTALL_ROOT/venv-rollback.XXXXXXXX")
+            mv "$VENV_PATH" "$VENV_ROLLBACK_DIR/venv"
+            trap rollback_venv EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+        fi
+    fi
 
-    if ! "$PYTHON_BIN" -m venv "$VENV_PATH"; then
+    if ! "$PYTHON_BIN" -I -m venv "$VENV_PATH"; then
         if [ "$PLATFORM" = linux ] || [ "$PLATFORM" = wsl ]; then
-            if install_python_support_on_linux && "$PYTHON_BIN" -m venv "$VENV_PATH"; then
+            if install_python_support_on_linux && "$PYTHON_BIN" -I -m venv "$VENV_PATH"; then
                 :
             else
                 die "Failed to create venv at $VENV_PATH. Ensure Python venv support is installed for Python 3.9+."
@@ -267,17 +325,20 @@ create_or_update_venv() {
 
     VENV_PYTHON="$VENV_PATH/bin/python"
 
-    if [ ! -x "$VENV_PYTHON" ]; then
-        die "Venv Python was not created at $VENV_PYTHON."
+    if [ ! -x "$VENV_PYTHON" ] || [ "$(python_identity "$VENV_PYTHON")" != "$EXPECTED_PYTHON_ID" ]; then
+        die "Venv Python does not match the selected interpreter: $VENV_PYTHON."
     fi
 }
 
 install_package() {
-    "$VENV_PYTHON" -m pip install --upgrade pip
-    "$VENV_PYTHON" -m pip install --upgrade "$AGSEKIT_PACKAGE"
+    "$VENV_PYTHON" -I -m pip install --upgrade pip
+    "$VENV_PYTHON" -I -m pip install --upgrade "$AGSEKIT_PACKAGE"
 
     if [ ! -x "$AGSEKIT_BIN" ]; then
         die "agsekit executable was not found at $AGSEKIT_BIN after installation."
+    fi
+    if [ "$(python_identity "$VENV_PYTHON")" != "$EXPECTED_PYTHON_ID" ]; then
+        die "Installed agsekit Python does not match the selected interpreter."
     fi
 }
 
@@ -294,25 +355,19 @@ create_or_update_symlink() {
     ln -s "$AGSEKIT_BIN" "$SYMLINK_PATH"
 }
 
-path_contains_bin_dir() {
-    case ":${PATH:-}:" in
-        *":$BIN_DIR:"*)
-            return 0
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
-
 add_path_line() {
     RC_FILE=$1
     RC_DIR=${RC_FILE%/*}
 
     mkdir -p "$RC_DIR"
 
-    if [ -f "$RC_FILE" ] && grep -F -x "$PATH_LINE" "$RC_FILE" >/dev/null 2>&1; then
-        return 0
+    if [ -f "$RC_FILE" ]; then
+        # An earlier export can be overridden by a later `pyenv init`.
+        # Append once after other startup commands, even if it exists above.
+        LAST_RC_LINE=$(awk 'NF { last = $0 } END { print last }' "$RC_FILE")
+        if [ "$LAST_RC_LINE" = "$PATH_LINE" ]; then
+            return 0
+        fi
     fi
 
     printf '\n%s\n' "$PATH_LINE" >> "$RC_FILE"
@@ -329,11 +384,9 @@ configure_path() {
     PATH_HINT_NEEDED=0
     PATH_FILES_CHANGED=0
 
-    if path_contains_bin_dir; then
-        return 0
+    if [ "$(command -v agsekit 2>/dev/null || printf '')" != "$SYMLINK_PATH" ]; then
+        PATH_HINT_NEEDED=1
     fi
-
-    PATH_HINT_NEEDED=1
     SHELL_NAME=unknown
     if [ -n "${SHELL:-}" ]; then
         SHELL_NAME=${SHELL##*/}
@@ -354,6 +407,10 @@ configure_path() {
             add_path_line_to_files "$HOME/.profile"
             ;;
     esac
+
+    if [ "$PATH_FILES_CHANGED" -eq 1 ]; then
+        PATH_HINT_NEEDED=1
+    fi
 }
 
 find_wsl_multipass_exe() {
@@ -425,6 +482,7 @@ print_summary() {
         fi
         info "For the current shell session, run:"
         info 'export PATH="$HOME/.local/bin:$PATH"'
+        info 'hash -r 2>/dev/null || true'
     fi
 
     if [ "$PLATFORM" = wsl ]; then

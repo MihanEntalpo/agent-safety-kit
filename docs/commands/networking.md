@@ -44,3 +44,7 @@ Opens an interactive `multipass shell` session in the selected VM; essentially w
 
 - [Networking and proxies](../networking.md)
 - [daemon](daemon.md)
+
+For a remote command, place SSH options before `--`, then the command and its arguments, for example `agsekit ssh agent -t -- ls -la`. The VM address is inserted between the options and the remote command.
+
+If the forwarding service cannot read or decode the YAML config, it keeps the current tunnels and warns once for the same error until a valid config is loaded.

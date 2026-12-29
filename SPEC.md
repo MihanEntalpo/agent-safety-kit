@@ -53,7 +53,7 @@
 Инструмент не делает:
 - не обеспечивает криптографическую защиту данных и не заменяет полноценный секрет-менеджмент;
 - не «лечит» уязвимости самих AI-агентов;
-- применяет CPU и RAM из YAML к существующей остановленной VM при `up` и по явной команде `update-vm`; работающая VM обновляется только после подтверждения или явного force-флага;
+- применяет CPU и RAM из YAML к существующей остановленной VM при `up` и по явной команде `update-vm`. Если данные о CPU или RAM отсутствуют в `list` и `info`, недостающие значения читаются через `multipass get local.<vm>.cpus` и `multipass get local.<vm>.memory`; работающая VM обновляется только после подтверждения или явного force-флага;
 - не заменяет Git/remote backups (это локальный operational safety слой).
 
 ## 4. Архитектурные решения и rationale
@@ -142,7 +142,7 @@
   - cleanup (`tail`, `thin`);
   - `.backupignore` parsing;
   - progress bar;
-  - `.inodes` manifest.
+  - `.inodes-<timestamp>` manifest (старые снимки с `.inodes` поддерживаются).
 - `agsekit_cli/agents.py`
   - выбор mount/VM;
   - orchestration поверх agent modules;
@@ -209,6 +209,7 @@
 
 Behavior:
 - файл создаётся автоматически при первом запуске;
+- до инициализации проверяется, что путь state не совпадает с активным конфигом, включая нормализованные пути, симлинки и жёсткие ссылки. При чтении под блокировкой, в том числе перед обновлением, ошибки чтения, декодирования, синтаксиса YAML и наличие верхнеуровневых ключей конфига `global`, `vms`, `agents` или `mounts` останавливают запись с ошибкой. Санитизация полей состояния применяется после этих проверок;
 - все записи в нём происходят только из `agsekit`;
 - операции read-modify-write защищены отдельным lock-файлом `<state_file>.lock`, перед изменением state перечитывается с диска, а итоговый YAML записывается через temporary file + atomic replace;
 - при любом фактическом изменении state сериализуется обратно в YAML;
@@ -631,10 +632,11 @@ Behavior:
 - `restart-vm` для тех же аргументов и правил выбора целей выполняет сначала `stop-vm`, затем `start-vm`;
 - `stop-vm` перед выключением размонтирует все mount-ы выбранной ВМ, которые сейчас реально зарегистрированы в Multipass;
 - `stop-vm` выключает гостевую ОС изнутри через `multipass exec <vm> -- sudo poweroff`, ждёт 30 секунд и при незавершённом shutdown выполняет `multipass stop --force <vm>`;
-- `down` всегда работает по всем ВМ из конфига: перед выключением проверяет текущие процессы настроенных агентов тем же способом, что и `status`; если агенты запущены, печатает список `VM -> agent names -> cwd` и в интерактивном режиме просит подтверждение `y/N`, а в неинтерактивном режиме требует `--force`;
+- `down` пропускает отсутствующие и остановленные VM. Ошибка чтения списка VM завершает операцию с диагностикой.
+- `down` работает по активным ВМ из конфига: перед выключением проверяет текущие процессы настроенных агентов тем же способом, что и `status`; если агенты запущены, печатает список `VM -> agent names -> cwd` и в интерактивном режиме просит подтверждение `y/N`, а в неинтерактивном режиме требует `--force`. Ошибка проверки процессов требует такого же подтверждения;
 - `down` перед остановкой ВМ на Linux и macOS пытается остановить daemon-managed services, если daemon зарегистрирован; на Windows этот шаг является no-op;
 - `down --force` пропускает проверочный prompt и выключает все ВМ сразу;
-- `destroy-vm` требует подтверждение (если нет `-y`), затем `delete` + `purge`.
+- `destroy-vm` требует подтверждение (если нет `-y`), затем выполняет адресный `multipass delete --purge <имя>` для каждой выбранной VM. Имена, начинающиеся с дефиса, отклоняются до удаления. `--all` ограничен именами из YAML. Глобальный `multipass purge` не вызывается.
 
 ### 8.5 Mount management
 
@@ -678,7 +680,7 @@ Behavior:
 - показывает summary;
 - в интерактивном режиме спрашивает подтверждение;
 - делает timestamp backup конфига;
-- сохраняет YAML с комментариями (`ruamel.yaml`);
+- сохраняет YAML с комментариями (`ruamel.yaml`), уникальной резервной копией, под блокировкой с проверкой исходного содержимого и атомарной заменой с сохранением прав доступа;
 - опционально выполняет mount сразу (`--mount`);
 - в интерактивном режиме после сохранения новой записи спрашивает `Сразу примонтировать папку? [Y/n]` / `Mount the folder right away? [Y/n]`; ответ по умолчанию — `Yes`.
 
@@ -690,28 +692,32 @@ Behavior:
 - выбирает entry (по source, при необходимости по `--vm`, либо через prompt);
 - сначала делает `umount`;
 - только после успешного `umount` редактирует YAML;
-- сохраняет backup конфига.
+- сохраняет резервную копию с уникальным именем и записывает YAML атомарно под блокировкой с проверкой актуальности исходного содержимого и сохранением прав доступа.
 
 ### 8.6 Backups
+
+При загрузке mounts проверяются все нормализованные пути. Источник и любое назначение бэкапов не могут совпадать или быть вложенными друг в друга. Пересечения назначений запрещены, кроме одинаковой пары источник/назначение с совпадающими интервалом, лимитом и методом очистки. `addmount` и `config gen` валидируют будущий конфиг до сохранения.
 
 #### `agsekit backup-once --source-dir ... --dest-dir ...`
 Зачем:
 - сделать контролируемый моментальный снапшот каталога.
 
 Алгоритм:
-0. берёт кроссплатформенный файловый lock на `<dest_dir>/backup.pid` через `portalocker` (если lock уже занят — печатает сообщение и ждёт освобождения, по умолчанию проверяя раз в минуту; интервал можно переопределить env-переменной `AGSEKIT_BACKUP_LOCK_SLEEP_SECONDS`);
-1. очистка старых `-partial/-inprogress`;
+0. проверяет нормализованные source и destination до создания каталогов, блокировок и очистки. Совпадение или вложенность запрещены. Затем берёт кроссплатформенный файловый lock на `<dest_dir>/backup.pid` через `portalocker` (если lock уже занят — печатает сообщение и ждёт освобождения, по умолчанию проверяя раз в минуту; интервал можно переопределить env-переменной `AGSEKIT_BACKUP_LOCK_SLEEP_SECONDS`);
+1. очистка только каталогов `<timestamp>-partial` и `<timestamp>-inprogress` с корректной датой и обычным соседним файлом `.<имя каталога>.agsekit`, содержащим метку версии, устройство и inode этого каталога. Незавершённые копии без метки сохраняются;
 2. чтение `.backupignore` + `--exclude`;
 3. dry-run на изменения;
-4. при изменениях: rsync в `<timestamp>-partial`;
-5. rename в финальный `<timestamp>`;
-6. запись `.inodes`.
+4. при изменениях создаёт новый каталог `<timestamp>-partial` и метку, затем запускает rsync. Занятые пути снимка, временного каталога и метки не переиспользуются;
+5. создаёт манифест `.inodes-<timestamp>` во временном каталоге (имя соответствует будущему финальному каталогу). Если этот путь уже занят, в том числе ссылкой, операция завершается с ошибкой до публикации снимка;
+6. переименовывает каталог в финальный `<timestamp>` и удаляет метку.
+
+Для выбора предыдущей копии, `status`, `run`, ручной и автоматической ротации используются только каталоги с корректной датой и временем `YYYYMMDD-HHMMSS` и обычным манифестом `.inodes-<timestamp>`, содержащим собственную запись. Старый манифест `.inodes` с собственной записью также распознаётся. В dry-run игнорируется только строка удаления точного манифеста предыдущего снимка. Символьные ссылки на каталоги и служебные файлы пропускаются.
 
 Поведение:
 - если изменений нет — snapshot не создаётся;
 - `--progress` показывает прогресс-бар; команда rsync формируется с учётом ОС хоста: на Linux используются `--progress --info=progress2`, на macOS (`Darwin`) и Windows — только `--progress`, чтобы не падать на старых bundled rsync;
 - stdout/stderr rsync декодируются tolerant-режимом с replacement для невалидных байтов, чтобы имена файлов или системный вывод не в UTF-8 не прерывали backup-процесс Python-исключением;
-- коды rsync `23/24` трактуются как warning, не fatal.
+- при ненулевом коде переноса, включая 23 (неполный перенос) и 24 (исчезнувшие файлы), снимок остаётся незавершённым и очистка не запускается. При коде 24 на dry-run выполняется реальная попытка переноса, остальные ошибки dry-run завершают команду.
  - при выводе сообщения о занятом lock PID берётся из `backup.pid` и проверяется через `psutil.Process(pid).cmdline()`; если это не процесс `agsekit` или информацию получить нельзя, PID скрывается.
 
 #### `agsekit backup-repeated`
@@ -719,22 +725,22 @@ Behavior:
 - автоматически поддерживать backup-цепочку во время работы.
 
 Что делает:
-- в начале берёт кроссплатформенный lock на `<dest_dir>/backup.pid` через `portalocker` и удерживает его на весь цикл (в одну папку бэкапов работает только один процесс; интервал ожидания занятого lock по умолчанию 60 секунд и может быть переопределён через `AGSEKIT_BACKUP_LOCK_SLEEP_SECONDS`);
-- при выполнении внутреннего `backup_once` повторный lock не берётся (чтобы не блокировать собственный процесс);
+- на весь цикл удерживает `<dest_dir>/backup-worker.pid` через `portalocker`, выбирая единственного фонового исполнителя;
+- для каждой пары копирование + cleanup получает отдельный `backup.pid`, который освобождается до ожидания следующего цикла. Ручная очистка и pre-run backup используют ту же блокировку;
 - запускает backup loop по интервалу;
 - после каждого backup делает cleanup по политике;
 - печатает ожидание следующего цикла;
 - поддерживает `--skip-first`.
 
 #### `agsekit backup-repeated-mount` / `backup-repeated-all`
-- запускают repeated backup по mount-описаниям из конфига.
+- запускают repeated backup по mount-описаниям из конфига. `backup-repeated-all` объединяет одинаковые пары источник/назначение, а при сбое одного исполнителя останавливает остальные после текущей операции и возвращает ошибку.
 
 #### `agsekit backup-clean`
 Зачем:
 - ручная чистка backup-цепочки по mount.
 
 Что делает:
-- находит mount по source;
+- находит цепочку по source и опционально `--vm` / `--mount-target`. При неоднозначности интерактивный режим предлагает список, в неинтерактивном требуется явный выбор. Те же правила применяются к `backup-repeated-mount`;
 - применяет `tail` или `thin` с заданным `keep`.
 
 Философский инвариант в текущей реализации:
@@ -822,11 +828,11 @@ Behavior:
    - иначе ограничений нет;
 5. строит runtime-адаптер агента через registry `agsekit_cli/agents_modules/`;
 6. собирает env агента через `agent.build_env()`;
-   - базово берёт `agents.<name>.env`;
+   - базово берёт `agents.<name>.env`; в debug-представлении команд значения env скрываются;
    - agent-specific default env задаются в соответствующем классе агента и применяются перед пользовательским `agents.<name>.env`;
    - сейчас это используется как минимум для `forgecode -> FORGE_TRACKER=false`, `aider -> AIDER_CHECK_UPDATE=false`, `opencode -> OPENCODE_DISABLE_AUTOUPDATE=true`, `claude -> DISABLE_AUTOUPDATER=1`, `cline -> CLINE_NO_AUTO_UPDATE=1`;
 7. проверяет effective `allowed_agents`;
-8. если mount-контекст найден и этот mount реально зарегистрирован в Multipass:
+8. при выбранном mount проверяет точную пару source/target в Multipass. При конфликте `already mounted` перечитывает фактическое состояние. Продолжение возможно только при подтверждении нужной пары. Если mount реально зарегистрирован:
    - сравнивает выбранную host-папку (`--workdir` или `cwd`) с соответствующей директорией внутри VM;
    - если host-папка не пустая, а VM-папка пустая/отсутствует, выводит warning с советом запустить `agsekit doctor`;
    - после warning в интерактивном режиме запрашивает подтверждение `Всё равно запустить агента? [y/N]` / `Start the agent anyway? [y/N]`;
@@ -838,12 +844,12 @@ Behavior:
    - если backup-цепочки ещё нет, команда всегда делает initial backup до старта агента независимо от effective `first_backup`;
    - если backup-цепочка уже существует и effective `first_backup=true`, команда делает один блокирующий `backup_once` до запуска агента;
    - если backup-цепочка уже существует и effective `first_backup=false`, этот блокирующий pre-run snapshot пропускается;
-   - после любого выполненного блокирующего snapshot сразу выполняется cleanup по правилам mount;
+   - после любого выполненного блокирующего snapshot сразу выполняется cleanup по правилам mount под той же блокировкой;
 11. если не передан `--disable-backups`, запускает фоновый `backup-repeated` и пишет лог в `backup.log`;
    - если blocking snapshot уже был сделан в этом запуске (из-за пустой backup-цепочки или effective `first_backup=true`), фоновый процесс стартует с `--skip-first`, чтобы не запускать немедленный повторный цикл;
    - если передан `--disable-backups`, фоновый `backup-repeated` не стартует, но initial/pre-run snapshot по правилам выше всё равно может быть выполнен;
 12. запускает агента через один `multipass exec`, который внутри VM вызывает bundled wrapper `/usr/bin/agsekit-run_agent.sh`: wrapper проверяет наличие runtime-бинарника, при необходимости загружает `nvm`, выставляет env, подключает `proxychains`/`http_proxy` и затем делает `exec` агентного процесса;
-13. по завершении агента останавливает backup-процесс.
+13. следит за фоновым backup-процессом и при преждевременном выходе выводит предупреждение с путём к логу. После выхода агента останавливает процесс и возвращает ненулевой код при выявленном сбое резервного копирования.
 
 Инвариант CLI:
 - запуск агентов унифицирован и выполняется только через `run <agent_name>` независимо от типа агента.
@@ -855,10 +861,10 @@ Behavior:
 - интерактивный вход в VM (`multipass shell`).
 
 #### `agsekit ssh [--debug]`
-- SSH в VM с ключом agsekit и прямой передачей доп. аргументов.
+- SSH в VM с ключом agsekit и прямой передачей доп. аргументов. В форме `ssh <vm> [опции] -- <команда> [аргументы]` разделитель сохраняется до обработки Click, адрес VM вставляется между опциями и удалённой командой.
 
 #### `agsekit portforward [--debug]`
-- поднимает и мониторит SSH-туннели по `port-forwarding` правилам из конфига.
+- поднимает и мониторит SSH-туннели по `port-forwarding` правилам из конфига. Ошибки чтения и декодирования YAML оформляются как ConfigError, действующие туннели сохраняются.
 - раз в 10 секунд перечитывает конфиг-файл и пытается пересобрать effective-конфигурацию проброса портов;
 - если во время такого reread конфиг удалён, недоступен или не проходит валидацию/парсинг, пишет warning и сохраняет работу на последнем успешно загруженном наборе туннелей;
 - если reread снова начинает проходить успешно после ошибки чтения, пишет краткое recovery-сообщение и продолжает работать с новым валидным состоянием;
@@ -942,7 +948,7 @@ Behavior:
   - helper создаёт временный конфиг `privoxy`, ждёт readiness, запускает агент и затем очищает temp-файлы и процесс;
 - если effective `http_proxy` задан, runtime `proxychains` одновременно использовать нельзя;
   - в такой ситуации `run` завершается ошибкой;
-  - чтобы агент использовал `http_proxy` при VM-level `proxychains`, агент должен явно отключить `proxychains: ""` или запуск должен передать `--proxychains ""`.
+  - чтобы агент использовал `http_proxy` при VM-level `proxychains`, агент должен явно отключить `proxychains: ""` или запуск должен передать `--proxychains ""`. Пустое переопределение сохраняется при передаче runtime-аргументов.
 
 ### 9.5 Ограничение запуска по allowed_agents (mount + VM)
 - effective policy вычисляется как `mount.allowed_agents -> vm.allowed_agents -> unrestricted`;
@@ -1002,11 +1008,11 @@ Dependency resolution выполняется кодом до запуска play
 
 ### 10.3 Agent installers
 - `aider.yml`: установка точной версии `aider-chat==<version>` через `uv tool install --python 3.12 ...` с последующей проверкой бинарника `aider`; это повторяет актуальный upstream aider-install workflow и не зависит от unsupported system Python `3.13+`; сетевые шаги выполняются через `proxychains_prefix`.
-- `codex.yml`: установка `bubblewrap` и официального standalone package выбранной версии через `https://chatgpt.com/codex/install.sh`; installer удаляет старый npm-managed `@openai/codex`, проверяет полный canonical package layout (`codex-package.json`, `codex`, `codex-code-mode-host`, `rg`, bundled `bwrap`) и использует `~/.local/bin/codex` как runtime-команду.
+- `codex.yml`: установка `bubblewrap` и официального standalone package выбранной версии через `https://chatgpt.com/codex/install.sh`. Если скачать скрипт не удалось, playbook и `agent_scripts/codex.sh` используют `scripts/install/install.sh` из официального репозитория `openai/codex`. Playbook удаляет старый npm-managed `@openai/codex`, проверяет полный canonical package layout (`codex-package.json`, `codex`, `codex-code-mode-host`, `rg`, bundled `bwrap`) и использует `~/.local/bin/codex` как runtime-команду.
   - дополнительно ставится `logrotate` и конфиг `/etc/logrotate.d/codex-tui`, который ограничивает `~/.codex/log/codex-tui.log` политикой `size 100M`, `rotate 10`, `compress`, `delaycompress`, `missingok`, `notifempty`, `copytruncate`.
 - `qwen.yml`: установка Node через nvm (с резолвом текущей LTS через `nvm version-remote --lts`, только если `node` ещё отсутствует) + exact npm version `@qwen-code/qwen-code@<version>`.
-- `forgecode.yml`: установка через официальный Forge install script с exact version argument и последующей проверкой бинарника `forge`; сетевые шаги выполняются через `proxychains_prefix`.
-- `jcode.yml`: установка через официальный `https://jcode.sh/install` с отключённой installer telemetry, optional exact `JCODE_VERSION` и ограниченными повторами; если browser download endpoint GitHub недоступен, installer скачивает тот же release asset и `SHA256SUMS` через GitHub API, обязательно проверяет SHA-256, воспроизводит canonical per-version/stable symlink layout и затем проверяет `jcode --version`; сетевые шаги используют `proxychains_prefix`.
+- `forgecode.yml`: установка через официальный Forge install script с exact version argument. Если скрипт недоступен, playbook скачивает бинарник для архитектуры VM из указанного или последнего релиза `tailcallhq/forgecode` и проверяет SHA-256 по данным GitHub API перед установкой. Оба пути завершаются проверкой `forge --version`; сетевые шаги выполняются через `proxychains_prefix`.
+- `jcode.yml`: установка через официальный `https://jcode.sh/install` с отключённой installer telemetry, optional exact `JCODE_VERSION` и ограниченными повторами. На скачивание скрипта отводится 60 секунд. При ошибке скачивания или запуска скрипта installer скачивает release asset и `SHA256SUMS` через GitHub API, обязательно проверяет SHA-256, воспроизводит canonical per-version/stable symlink layout и затем проверяет `jcode --version`; сетевые шаги используют `proxychains_prefix`.
 - `custom`: playbook отсутствует; `install-agents` явно пропускает профиль, включая `--all-agents`/`up`, а `--upgrade` и periodic latest-version checks не включают этот тип.
 - `opencode.yml`: установка Node через nvm (с резолвом текущей LTS через `nvm version-remote --lts`, только если `node` ещё отсутствует) + exact npm version `opencode-ai@<version>`.
 - `cline.yml`: установка Node через nvm (с резолвом текущей LTS через `nvm version-remote --lts`, только если `node` ещё отсутствует) + exact npm version `cline@<version>`.
@@ -1030,8 +1036,11 @@ Dependency resolution выполняется кодом до запуска play
 ## 12. Побочные эффекты на диске
 
 На хосте:
-- installer `scripts/install/install.sh` создаёт per-user venv в `~/.local/share/agsekit/venv`, symlink `~/.local/bin/agsekit`, а при необходимости добавляет `export PATH="$HOME/.local/bin:$PATH"` в shell startup files; если `python3`/`python` не найден, скрипт спрашивает подтверждение и пытается поставить Python автоматически: на Debian/Ubuntu через `apt-get install -y --reinstall python3 python3-pip python3-venv`, на Arch через `pacman -Sy --needed --noconfirm python python-pip`, на macOS через `brew install python`, а при отсутствии Homebrew печатает ссылку на `https://brew.sh/` и завершает работу; если на Linux сам Python уже есть, но создание venv падает из-за отсутствующих `pip`/`venv` компонентов, скрипт автоматически доставляет их через пакетный менеджер и повторяет создание venv;
+- installer `scripts/install/install.sh` создаёт per-user venv в `~/.local/share/agsekit/venv`, symlink `~/.local/bin/agsekit`, и настраивает `export PATH="$HOME/.local/bin:$PATH"` в shell startup files; если `python3`/`python` не найден, скрипт спрашивает подтверждение и пытается поставить Python автоматически: на Debian/Ubuntu через `apt-get install -y --reinstall python3 python3-pip python3-venv`, на Arch через `pacman -Sy --needed --noconfirm python python-pip`, на macOS через `brew install python`, а при отсутствии Homebrew печатает ссылку на `https://brew.sh/` и завершает работу; если на Linux сам Python уже есть, но создание venv падает из-за отсутствующих `pip`/`venv` компонентов, скрипт автоматически доставляет их через пакетный менеджер и повторяет создание venv;
+- POSIX installer разрешает найденный Python через `sys._base_executable` (fallback `sys.executable`) в абсолютный путь к базовому интерпретатору с разрешением symlink (для скопированных venv старых Python также проверяется `sys.base_prefix/bin`), проверяет запуск вне venv и версию >=3.9; при непригодном кандидате пробует следующий, включая `/usr/bin/python3`, `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`. Проверка и создание venv выполняются с `-I`, без влияния `PYTHONHOME`/`PYTHONPATH`. Переключение pyenv и удаление исходного project venv не меняют интерпретатор agsekit; удаление самой базовой установки Python требует повторной установки. Настройка PATH сохраняется в startup-файлах даже при наличии `~/.local/bin` в текущем PATH: export дописывается после существующих команд (включая `pyenv init`), если он ещё не является последней непустой строкой; повторный запуск без изменений файлов не добавляет строк. Для текущего shell выводятся export и `hash -r`.
+- при переустановке POSIX installer сравнивает фактический базовый Python и версию venv с выбранным интерпретатором. При несовпадении или повреждении пересоздаёт окружение на исходном пути, сохраняет старый venv до успешного завершения установки и проверяет Python перед и после установки пакета;
 - Windows installer `scripts/install/install.ps1` создаёт per-user venv в `%USERPROFILE%\.local\share\agsekit\venv`, wrapper `%USERPROFILE%\.local\bin\agsekit.cmd`, а при необходимости добавляет `%USERPROFILE%\.local\bin` в пользовательский `PATH`; после изменения пользовательского `PATH` установщик обновляет `PATH` текущей PowerShell-сессии из Machine+User PATH, чтобы не терять стандартные entries вроде WindowsApps/`winget`; если Python 3.9+ не найден, скрипт спрашивает подтверждение и пытается установить его автоматически: сначала через `winget install --id Python.Python.3 --exact --source winget --scope user`, а если `winget` недоступен, скачивает с `https://www.python.org/downloads/windows/` самый свежий официальный installer под архитектуру хоста и запускает его в quiet-режиме;
+- Windows installer проверяет коды завершения создания venv и обоих вызовов pip до обновления wrapper и PATH;
 - `~/.config/agsekit/config.yaml`
 - SSH keypair в каталоге из `global.ssh_keys_folder` (по умолчанию `~/.config/agsekit/ssh/id_rsa` и `id_rsa.pub`)
 - `systemd.env` в каталоге из `global.systemd_env_folder` (по умолчанию `~/.config/agsekit/systemd.env`) на Linux

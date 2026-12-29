@@ -158,6 +158,9 @@ def test_run_command_starts_backup_and_agent(monkeypatch, tmp_path):
             self.terminated = False
             self.killed = False
 
+        def poll(self):
+            return None
+
         def terminate(self):
             self.terminated = True
 
@@ -181,6 +184,7 @@ def test_run_command_starts_backup_and_agent(monkeypatch, tmp_path):
         show_progress=False,
         extra_excludes=None,
         announce_snapshot_created=True,
+        use_lock=True,
     ):
         one_off_calls.append((src, dst, show_progress, announce_snapshot_created))
 
@@ -483,6 +487,7 @@ def test_run_command_first_backup_forces_blocking_backup_even_if_snapshots_exist
         show_progress=False,
         extra_excludes=None,
         announce_snapshot_created=True,
+        use_lock=True,
     ):
         blocking_backups.append((src, dst, show_progress, announce_snapshot_created))
 
@@ -490,7 +495,7 @@ def test_run_command_first_backup_forces_blocking_backup_even_if_snapshots_exist
         repeated_backups.append((mount.source, mount.backup, skip_first))
         return None
 
-    def fake_clean_backups(path, max_backups, clean_method, interval_minutes):
+    def fake_clean_backups(path, max_backups, clean_method, interval_minutes, use_lock=True):
         cleaned_backups.append((path, max_backups, clean_method, interval_minutes))
         return [path / "20260101-000000"]
 
@@ -533,6 +538,7 @@ def test_run_command_no_first_backup_skips_blocking_backup_when_snapshots_exist(
         show_progress=False,
         extra_excludes=None,
         announce_snapshot_created=True,
+        use_lock=True,
     ):
         blocking_backups.append((src, dst, show_progress, announce_snapshot_created))
 
@@ -576,6 +582,7 @@ def test_run_command_mount_first_backup_false_skips_blocking_backup_without_over
         show_progress=False,
         extra_excludes=None,
         announce_snapshot_created=True,
+        use_lock=True,
     ):
         blocking_backups.append((src, dst, show_progress, announce_snapshot_created))
 
@@ -619,6 +626,7 @@ def test_run_command_mount_first_backup_false_can_be_overridden_by_first_backup(
         show_progress=False,
         extra_excludes=None,
         announce_snapshot_created=True,
+        use_lock=True,
     ):
         blocking_backups.append((src, dst, show_progress, announce_snapshot_created))
 
@@ -662,6 +670,7 @@ def test_run_command_disable_backups_still_keeps_default_blocking_first_backup(m
         show_progress=False,
         extra_excludes=None,
         announce_snapshot_created=True,
+        use_lock=True,
     ):
         blocking_backups.append((src, dst, show_progress, announce_snapshot_created))
 
@@ -692,6 +701,9 @@ def test_run_command_prints_debug_commands(monkeypatch, tmp_path):
     _write_config(config_path, source)
 
     class DummyProcess:
+        def poll(self):
+            return None
+
         def terminate(self):
             return None
 
@@ -2400,3 +2412,29 @@ agents:
     assert "Agent `cline`" in result.output
     assert "Unknown agent type: cilne." in result.output
     assert "Did you mean `cline`?" in result.output
+
+
+def test_run_preserves_explicit_proxy_disable_with_http_proxy_and_reports_backup_failure(monkeypatch, tmp_path):
+    source = tmp_path / "project"
+    config_path = tmp_path / "config.yaml"
+    _write_config(config_path, source, vm_proxychains="http://127.0.0.1:3128")
+    calls = {}
+    monkeypatch.setattr(run_module, "_has_existing_backup", lambda *_: True)
+    monkeypatch.setattr(run_module, "backup_once", lambda *a, **kw: None)
+    monkeypatch.setattr(run_module, "start_backup_process", lambda *a, **kw: SimpleNamespace(
+        poll=lambda: 23, wait=lambda timeout=None: 23,
+    ))
+
+    def fake_run(vm, workdir, command, env, **kwargs):
+        calls.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(run_module, "run_in_vm", fake_run)
+    result = CliRunner().invoke(run_command, [
+        "--config", str(config_path), "--workdir", str(source),
+        "--proxychains", "", "--http-proxy", "socks5://127.0.0.1:8181", "qwen",
+    ])
+    assert calls["proxychains"] == ""
+    assert calls["http_proxy"].upstream == "socks5://127.0.0.1:8181"
+    assert result.exit_code == 1
+    assert "backup.log" in result.output and "23" in result.output

@@ -32,7 +32,9 @@
 
     - name: Download jcode installer
       ansible.builtin.command: >-
-        {{ proxychains_prefix }}curl -fsSL https://jcode.sh/install -o /tmp/jcode-install.sh
+        {{ proxychains_prefix }}curl -fsSL --max-time 60 https://jcode.sh/install -o /tmp/jcode-install.sh
+      register: jcode_download
+      failed_when: false
 
     - name: Remove existing jcode launcher before reinstall
       ansible.builtin.file:
@@ -56,6 +58,7 @@
       delay: 5
       until: jcode_install_result.rc == 0
       failed_when: false
+      when: jcode_download.rc == 0
 
     - name: Install jcode from checksum-verified GitHub API asset fallback
       ansible.builtin.shell: |
@@ -102,7 +105,7 @@
       args:
         executable: /bin/bash
       changed_when: true
-      when: jcode_install_result.rc != 0
+      when: jcode_download.rc != 0 or jcode_install_result.rc != 0
 
     - name: Verify jcode CLI after installation
       ansible.builtin.command: /home/ubuntu/.local/bin/jcode --version

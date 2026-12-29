@@ -1,12 +1,14 @@
 import os
+import signal
 import shutil
 import shlex
 import subprocess
 import sys
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 import pytest
 import yaml
@@ -113,6 +115,50 @@ def start_cli(
         stderr=subprocess.PIPE,
         text=True,
     )
+
+
+@contextmanager
+def logged_cli(
+    args: list[str],
+    log_path: Path,
+    *,
+    cwd: Optional[Path] = None,
+    env_overrides: Optional[dict[str, str]] = None,
+) -> Iterator[subprocess.Popen[str]]:
+    """Run a real CLI in its own process group and retain both output streams."""
+    env = clean_env({"AGSEKIT_LANG": "en", "PYTHONUNBUFFERED": "1", **(env_overrides or {})})
+    command = [sys.executable, str(REPO_ROOT / "agsekit"), *args]
+    progress_line(f"[IT] START {_format_command(command)}")
+    with log_path.open("w", encoding="utf-8") as log:
+        process = subprocess.Popen(
+            command,
+            cwd=cwd or REPO_ROOT,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            yield process
+        finally:
+            # The group belongs only to this test (including ssh/rsync children).
+            # Clean it even if the CLI itself has exited unexpectedly.
+            try:
+                os.killpg(process.pid, signal.SIGINT)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=5)
+
 
 
 def wait_for(

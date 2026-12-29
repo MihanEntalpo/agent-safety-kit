@@ -15,6 +15,10 @@ def test_codex_playbook_uses_official_standalone_package() -> None:
     tasks = playbook[1]["tasks"]
 
     assert "https://chatgpt.com/codex/install.sh" in content
+    fallback = next(task for task in tasks if task["name"] == "Download the installer from the official Codex repository")
+    assert fallback["when"] == "codex_download.rc != 0"
+    assert "https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh" in fallback["ansible.builtin.command"]
+    assert fallback["ansible.builtin.command"].startswith("{{ proxychains_prefix }}curl")
     assert "CODEX_NON_INTERACTIVE=1" in content
     assert "CODEX_RELEASE={{ requested_agent_version or 'latest' }}" in content
     assert "npm install -g @openai/codex" not in content
@@ -34,6 +38,7 @@ def test_codex_shell_installer_uses_official_standalone_package() -> None:
     content = installer.read_text(encoding="utf-8")
 
     assert "https://chatgpt.com/codex/install.sh" in content
+    assert "https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh" in content
     assert "CODEX_NON_INTERACTIVE=1" in content
     assert 'CODEX_RELEASE="$CODEX_RELEASE"' in content
     assert "codex-package.json" in content

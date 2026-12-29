@@ -165,6 +165,7 @@ For `custom`, `command` is required and accepts either a shell-like string or a 
   * See [daemon](commands/daemon.md)
   * Default: ~/.config/agsekit
 * `global.state_file`
+  * Use a separate file. If this path points to the configuration itself (including a symlink or hard link), agsekit stops before writing. It also refuses to overwrite a file containing top-level configuration keys (`global`, `vms`, `mounts`, `agents`) or unreadable YAML. Check the path and move any conflicting file aside before retrying.
   * Specifies the path to agsekit's generated internal state file
   * The file is not meant to be edited by hand; agsekit writes it automatically and keeps a warning comment at the top
   * The state stores the running/latest agsekit versions and the latest installable versions of configured agent types with their UTC refresh timestamps
@@ -395,3 +396,5 @@ Behavior:
 * `agents.<agent_name>.http_proxy.listen`
   * Address or port of the temporary `privoxy` inside the VM
   * If not specified, the port is selected from `global.http_proxy_port_pool`
+
+Backup destinations must not overlap any configured source or one another. Identical source/destination pairs are allowed when their interval, maximum snapshot count and cleanup method match. Conflicts are configuration errors, including collisions between default destinations generated from equal source basenames.

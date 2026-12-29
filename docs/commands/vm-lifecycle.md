@@ -55,7 +55,7 @@ agsekit down [--config <path>] [-f|--force] [--debug]
 
 ## `destroy-vm`
 
-Deletes a VM from Multipass after confirmation.
+Permanently deletes the selected VM after confirmation. `--all` targets only the VMs named in the selected configuration. Each target is removed with `multipass delete --purge <name>`. Other instances previously marked for deletion remain recoverable. The `-y` flag skips confirmation.
 
 ```bash
 agsekit destroy-vm <vm_name>|--all [--config <path>] [-y] [--debug]
@@ -65,3 +65,5 @@ agsekit destroy-vm <vm_name>|--all [--config <path>] [-y] [--debug]
 
 - [create-vm](create-vm.md)
 - [status](status.md)
+
+With `down`, absent and stopped VMs are skipped. If the list of running agent processes cannot be obtained for an active VM, confirmation or `--force` is required. If the Multipass VM list cannot be read, shutdown fails with a diagnostic.

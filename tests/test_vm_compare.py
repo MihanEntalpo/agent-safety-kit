@@ -143,3 +143,24 @@ def test_apply_vm_cpu_ram_uses_multipass_memory_setting(monkeypatch):
         ["multipass", "set", "local.agent-vm.cpus=2"],
         ["multipass", "set", "local.agent-vm.memory=2G"],
     ]
+
+
+def test_stopped_vm_uses_settings_when_runtime_info_is_empty(monkeypatch):
+    raw = json.dumps({"list": [{"name": "agent-vm", "state": "Stopped"}]})
+    monkeypatch.setattr(vm_module, "_fetch_runtime_info_entry", lambda _: {"cpu_count": "", "memory": {}})
+    monkeypatch.setattr(vm_module, "multipass_command", lambda: "multipass")
+    calls = []
+
+    def fake_multipass(command, **kwargs):
+        calls.append(command)
+        value = {"local.agent-vm.cpus": "2", "local.agent-vm.memory": "1.0GiB"}.get(command[-1], "")
+        return subprocess.CompletedProcess(command, 0, value + "\n", "")
+
+    monkeypatch.setattr(vm_module, "run_multipass_subprocess", fake_multipass)
+    vm = VmConfig(name="agent-vm", cpu=2, ram="2G", disk="5G", cloud_init={}, port_forwarding=[])
+    assert vm_module.apply_vm_cpu_ram(vm, raw) == ["memory"]
+    assert calls == [
+        ["multipass", "get", "local.agent-vm.cpus"],
+        ["multipass", "get", "local.agent-vm.memory"],
+        ["multipass", "set", "local.agent-vm.memory=2G"],
+    ]

@@ -33,7 +33,7 @@ def test_backup_creates_snapshot_with_filters(tmp_path: Path) -> None:
 
     leftover = dest / "leftover-partial"
     leftover.mkdir()
-    (leftover / "old.tmp").write_text("should be removed", encoding="utf-8")
+    (leftover / "old.tmp").write_text("unrelated", encoding="utf-8")
 
     run_backup(source, dest, "--exclude", "*.tmp")
 
@@ -66,8 +66,7 @@ def test_backup_creates_snapshot_with_filters(tmp_path: Path) -> None:
     assert (second / "kept.txt").read_text(encoding="utf-8") == "keep me updated"
     assert (second / "new.txt").read_text(encoding="utf-8") == "new file"
 
-    # No in-progress directories should remain
-    assert not any("-partial" in p.name or "-inprogress" in p.name for p in dest.iterdir())
+    assert (leftover / "old.tmp").read_text(encoding="utf-8") == "unrelated"
 
 
 def test_backupignore_patterns_cover_common_cases(tmp_path: Path) -> None:
@@ -338,7 +337,7 @@ def test_inode_manifest_contains_sorted_entries(tmp_path: Path) -> None:
     assert len(snapshots) == 1
     snapshot = snapshots[0]
 
-    inode_file = snapshot / ".inodes"
+    inode_file = snapshot / f".inodes-{snapshot.name}"
     assert inode_file.exists()
 
     recorded_lines = inode_file.read_text(encoding="utf-8").splitlines()
@@ -362,20 +361,20 @@ def test_logs_cleanup_and_creation(tmp_path: Path) -> None:
 
     (source / "file.txt").write_text("data", encoding="utf-8")
 
-    leftover_partial = dest / "old-partial"
+    leftover_partial = dest / "20240101-000000-partial"
     leftover_partial.mkdir()
     (leftover_partial / "stale.tmp").write_text("stale", encoding="utf-8")
 
     result = run_backup(source, dest, capture_output=True)
 
-    assert "Removed unfinished snapshot:" in (result.stdout or "")
+    assert "Removed unfinished snapshot:" not in (result.stdout or "")
     assert "Running rsync to create snapshot:" in (result.stdout or "")
     assert "Snapshot created:" in (result.stdout or "")
 
     snapshots = list_snapshots(dest)
     assert len(snapshots) == 1
     assert (snapshots[0] / "file.txt").read_text(encoding="utf-8") == "data"
-    assert not leftover_partial.exists()
+    assert (leftover_partial / "stale.tmp").read_text(encoding="utf-8") == "stale"
 
 
 def test_errors_reported_to_stderr_and_nonzero_exit(tmp_path: Path) -> None:

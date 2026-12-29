@@ -126,8 +126,7 @@ def test_run_selects_an_explicit_ambiguous_mount_on_a_real_vm(tmp_path: Path) ->
         )
         assert second_target in selected.stdout
     finally:
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)
         if source.exists():
             (source / "file.txt").unlink(missing_ok=True)
             source.rmdir()

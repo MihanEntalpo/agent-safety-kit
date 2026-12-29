@@ -65,14 +65,14 @@ Cleanup запускается после каждого backup-цикла.
 ## `backup-repeated-mount`
 
 ```shell
-agsekit backup-repeated-mount --mount <path> [--config <path>]
+agsekit backup-repeated-mount [--mount <path>] [--vm <name>] [--mount-target <path>] [--config <path>]
 ```
 
 Резолвит пути и policy из настроенной mount entry.
 
 Аргументы:
 
-- `--mount <path>` - `mounts[].source`, для которого нужно запустить бэкапы. Если mount в конфиге один, аргумент можно не указывать. Если mount'ов несколько, аргумент обязателен.
+- `--mount <path>` — источник `mounts[].source`. При единственной подходящей цепочке аргумент можно опустить. При неоднозначности интерактивный режим показывает список, а неинтерактивный требует явного выбора. Для различения назначений одного источника используйте `--vm` и/или `--mount-target`.
 - `--config <path>` - путь к YAML-конфигу. Если не указан, используется `CONFIG_PATH` или `~/.config/agsekit/config.yaml`.
 
 Из найденного mount берутся:
@@ -97,21 +97,23 @@ agsekit backup-repeated-all [--config <path>]
 
 - `--config <path>` - путь к YAML-конфигу. Если не указан, используется `CONFIG_PATH` или `~/.config/agsekit/config.yaml`.
 
-Для каждой записи `mounts[]` используются её параметры `source`, `backup`, `interval`, `max_backups`, `backup_clean_method` и `first_backup`.
+Для одинаковых пар источник/назначение с совпадающей политикой хранения запускается один исполнитель. При сбое любого исполнителя команда останавливает остальные циклы после текущей операции и возвращает ошибку.
 
 Cleanup запускается после каждого backup-цикла в каждом запущенном loop.
 
 ## `backup-clean`
 
+Даже при `keep=0` оба метода удаляют только [распознанные снимки](../backups.md#политики-очистки). Посторонние папки и символьные ссылки остаются на месте.
+
 ```shell
-agsekit backup-clean <mount_source> [<keep>] [<method>] [--config <path>]
+agsekit backup-clean [<mount_source>] [<keep>] [<method>] [--vm <name>] [--mount-target <path>] [--config <path>]
 ```
 
 Чистит старые снапшоты по policy `tail` или `thin`.
 
 Аргументы:
 
-- `<mount_source>` - исходная папка mount, то есть значение `mounts[].source`.
+- `<mount_source>` - исходная папка mount, то есть значение `mounts[].source`. Выбор использует те же правила и опции, что и `backup-repeated-mount`. При неоднозначности в неинтерактивном режиме команда завершается до удаления снимков.
 - `<keep>` - сколько снапшотов оставить. По умолчанию `50`. Это значение задаётся аргументом команды и не берётся из `mounts[].max_backups`.
 - `<method>` - метод очистки: `thin` или `tail`. По умолчанию `thin`. Это значение задаётся аргументом команды и не берётся из `mounts[].backup_clean_method`.
 - `--config <path>` - путь к YAML-конфигу. Если не указан, используется `CONFIG_PATH` или `~/.config/agsekit/config.yaml`.

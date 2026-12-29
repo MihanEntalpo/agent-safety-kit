@@ -14,7 +14,7 @@ from . import debug_option, non_interactive_option
 
 
 def _delete_vm(vm_name: str, *, debug: bool = False) -> None:
-    command = [multipass_command(), "delete", vm_name]
+    command = [multipass_command(), "delete", "--purge", vm_name]
     debug_log_command(command, enabled=debug)
     result = run_multipass_subprocess(command, check=False, capture_output=True)
     debug_log_result(result, enabled=debug)
@@ -22,17 +22,6 @@ def _delete_vm(vm_name: str, *, debug: bool = False) -> None:
         stderr = result.stderr.strip() or result.stdout.strip()
         details = f": {stderr}" if stderr else ""
         raise MultipassError(tr("destroy_vm.delete_failed", vm_name=vm_name, details=details))
-
-
-def _purge_deleted(*, debug: bool = False) -> None:
-    command = [multipass_command(), "purge"]
-    debug_log_command(command, enabled=debug)
-    result = run_multipass_subprocess(command, check=False, capture_output=True)
-    debug_log_result(result, enabled=debug)
-    if result.returncode != 0:
-        stderr = result.stderr.strip() or result.stdout.strip()
-        details = f": {stderr}" if stderr else ""
-        raise MultipassError(tr("destroy_vm.purge_failed", details=details))
 
 
 @click.command(name="destroy-vm", help=tr("destroy_vm.command_help"))
@@ -86,6 +75,11 @@ def destroy_vm_command(
             raise click.ClickException(tr("destroy_vm.vm_missing", vm_name=target_vm))
         targets = [target_vm]
 
+    # Never allow a configured name to be interpreted as a Multipass option.
+    for target in targets:
+        if not isinstance(target, str) or not target or target.startswith("-"):
+            raise click.ClickException(tr("destroy_vm.invalid_name", vm_name=target))
+
     if not yes:
         if not is_interactive_terminal():
             raise click.ClickException(tr("destroy_vm.confirmation_required"))
@@ -112,8 +106,3 @@ def destroy_vm_command(
             except MultipassError as exc:
                 raise click.ClickException(str(exc))
             click.echo(tr("destroy_vm.deleted", vm_name=target))
-
-        try:
-            _purge_deleted(debug=debug)
-        except MultipassError as exc:
-            raise click.ClickException(str(exc))

@@ -1,5 +1,17 @@
 # Agent-Safety-Kit versions history
 
+## 1.8.1 - Backup safety, VM lifecycle and installer fixes
+
+* Reject unsafe backup paths and conflicting backup chains before copying. Prompt for a source when several match, or require an explicit selection in non-interactive mode
+* Keep the last complete snapshot when rsync fails or files disappear during transfer. Limit retention cleanup to recognized snapshots and store inode metadata in `.inodes-<snapshot-name>` to preserve user files named `.inodes`
+* Allow manual backups and cleanup between scheduled runs, prevent duplicate background workers and report worker failures
+* Protect the active YAML config from state-file collisions. Save unique config backups and detect concurrent edits when adding or removing mounts
+* Verify live mounts before running agents or backing up files, preserve SSH command arguments, hide agent environment values in debug output and keep active tunnels when a config reload fails
+* Limit permanent VM deletion to selected instances. Skip missing VMs in `down` and require confirmation or an explicit force option when the running-agent check fails
+* Read CPU and RAM settings through `multipass get` when runtime statistics are missing for a stopped VM, so `update-vm` and `up` can apply the configured resources
+* Resolve the base Python interpreter when installing from an active virtual environment or through pyenv. Restore the previous installation if rebuilding the environment fails and report pip failures in PowerShell
+* Add fallback downloads for Codex and ForgeCode when their installer scripts are unavailable. Verify the ForgeCode binary against the release SHA-256 digest and use the checksum-verified GitHub release for jcode when its installer download fails or times out
+
 ## 1.8.0 - VM CPU/RAM reconciliation
 
 * Added `agsekit update-vm <vm>|--all-vms` to apply configured CPU and RAM to existing Multipass VMs, with confirmation before restarting a running VM and `--force` for automation

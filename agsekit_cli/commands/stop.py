@@ -26,30 +26,30 @@ def _run_multipass_command(command: list[str], *, debug: bool = False) -> subpro
     return result
 
 
-def _read_vm_state(vm_name: str, *, debug: bool = False) -> Optional[str]:
-    result = _run_multipass_command([multipass_command(), "list", "--format", "json"], debug=debug)
+def _read_vm_state(vm_name: str, *, debug: bool = False) -> str:
+    try:
+        result = _run_multipass_command([multipass_command(), "list", "--format", "json"], debug=debug)
+    except (OSError, UnicodeError) as exc:
+        raise MultipassError(tr("stop_vm.state_failed", vm_name=vm_name, details=str(exc))) from exc
     if result.returncode != 0:
-        return None
+        raise MultipassError(tr("stop_vm.state_failed", vm_name=vm_name, details=(result.stderr or result.stdout or "").strip()))
 
     try:
         payload = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return None
-
-    instances = payload.get("list")
-    if not isinstance(instances, list):
-        return None
-
-    for item in instances:
-        if not isinstance(item, dict):
-            continue
-        if item.get("name") != vm_name:
-            continue
-        state = item.get("state")
-        if state is None:
-            return None
-        return str(state).strip().lower()
-    return None
+        instances = payload["list"]
+        if not isinstance(instances, list):
+            raise ValueError("invalid list")
+        for item in instances:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                raise ValueError("invalid instance")
+            if item["name"] == vm_name:
+                state = item.get("state")
+                if not isinstance(state, str) or not state.strip():
+                    raise ValueError("invalid state")
+                return state.strip().lower()
+    except (ValueError, KeyError, TypeError) as exc:
+        raise MultipassError(tr("stop_vm.state_failed", vm_name=vm_name, details=str(exc))) from exc
+    return "absent"
 
 
 def _stop_vm(vm_name: str, *, debug: bool = False) -> None:
@@ -60,7 +60,7 @@ def _stop_vm(vm_name: str, *, debug: bool = False) -> None:
 
     time.sleep(STOP_VM_GRACEFUL_TIMEOUT_SECONDS)
     state = _read_vm_state(vm_name, debug=debug)
-    if state in {"stopped", "suspended"}:
+    if state in {"absent", "stopped", "suspended", "deleted"}:
         return
 
     force_result = _run_multipass_command([multipass_command(), "stop", "--force", vm_name], debug=debug)

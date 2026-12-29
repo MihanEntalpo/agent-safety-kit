@@ -16,7 +16,9 @@ Before running the installer playbook, `agsekit` makes sure the VM contains the 
 
 Agent versions come from `agents.<name>.version`. If the field is omitted, `agsekit` installs the upstream latest version without pinning. Use `stable` for agsekit's tested version or a semver string for an exact pin.
 
-The `jcode` type uses the official `https://jcode.sh/install` script and supports the same latest, `stable`, and exact-version policies. The `custom` type has no installer or version; `install-agents` reports it as skipped because its configured command must already exist in the VM.
+If the official ForgeCode installer is unavailable, `install-agents` downloads the binary for the VM architecture from the requested or latest GitHub release and verifies its SHA-256 checksum before installation.
+
+The `jcode` type uses the official `https://jcode.sh/install` script and supports the same latest, `stable`, and exact-version policies. If downloading or running the script fails, the installer uses the GitHub release and verifies the archive against `SHA256SUMS`. The `custom` type has no installer or version; `install-agents` reports it as skipped because its configured command must already exist in the VM.
 
 ## Commands
 
@@ -57,7 +59,7 @@ With `--upgrade`, the configured pin is temporarily replaced by the latest versi
 
 `--force-check-versions` can only be used together with `--upgrade`. It bypasses the 24-hour cache for the selected unique agent types, queries their upstream sources immediately, writes successful results to `state.yaml`, and then installs those freshly resolved versions. If any selected type cannot be refreshed, installation stops instead of falling back to its stale cached value.
 
-The `codex` type uses OpenAI's official standalone installer and does not require Node.js. It installs the complete canonical package instead of only the npm wrapper or individual binaries, which provides the Code Mode host, bundled runtime resources, and shared app-server daemon support.
+The `codex` type uses OpenAI's official standalone installer and does not require Node.js. If the download from `chatgpt.com` fails, agsekit fetches the installer from the official `openai/codex` repository. It installs the complete canonical package instead of only the npm wrapper or individual binaries, which provides the Code Mode host, bundled runtime resources, and shared app-server daemon support.
 
 For Node-based agents (`qwen`, `opencode`, `claude`, `cline`), if `node` is missing, the installer resolves the current Node.js LTS through `nvm version-remote --lts` and installs that exact version. If Node.js is already present, the installer keeps the existing version and does not auto-upgrade it just because a newer LTS appeared.
 

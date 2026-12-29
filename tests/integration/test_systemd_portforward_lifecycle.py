@@ -88,8 +88,7 @@ def portforward_config(tmp_path_factory):
     try:
         yield config_path, vm_name, host_local_port, vm_remote_port, vm_socks_port
     finally:
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)
 
 
 def _start_http_server(vm_name: str) -> str:
@@ -364,8 +363,7 @@ def test_global_ssh_keys_folder_and_systemd_env_folder_are_used(
         assert unit_link.exists()
     finally:
         run_cli(["systemd", "uninstall", "--non-interactive"], check=False)
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)
 
 
 def test_portforward_reloads_config_and_reconciles_forwarders(tmp_path: Path) -> None:
@@ -499,6 +497,5 @@ def test_portforward_reloads_config_and_reconciles_forwarders(tmp_path: Path) ->
         process.wait(timeout=15)
         _stop_vm_process(vm_one, vm_one_http_pid)
         _stop_vm_process(vm_two, vm_two_http_pid)
-        run_cmd(["multipass", "delete", vm_one], check=False)
-        run_cmd(["multipass", "delete", vm_two], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_one], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_two], check=False)

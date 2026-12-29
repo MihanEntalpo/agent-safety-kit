@@ -36,8 +36,7 @@ def _instance_exists(name: str) -> bool:
 def _delete_if_exists(name: str) -> None:
     if not _instance_exists(name):
         return
-    run_cmd(["multipass", "delete", name], check=False)
-    run_cmd(["multipass", "purge"], check=False)
+    run_cmd(["multipass", "delete", "--purge", name], check=False)
 
 
 def _vm_bash(vm_name: str, script: str) -> str:
@@ -53,7 +52,8 @@ def _write_config(config_path: Path, vm_name: str) -> None:
                 vm_name: {
                     "cpu": 1,
                     "ram": "1G",
-                    "disk": "5G",
+                    # Both Node trees and npm's unpacked packages coexist during migration.
+                    "disk": "10G",
                     "install": ["nvm"],
                 }
             },

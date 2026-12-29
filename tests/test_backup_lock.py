@@ -79,6 +79,7 @@ def test_backup_lock_masks_non_ags_pid(monkeypatch, tmp_path):
 def test_backup_repeated_honors_quiet_lock_env(monkeypatch, tmp_path):
     monkeypatch.setenv("AGSEKIT_BACKUP_LOCK_QUIET", "1")
     source_dir = tmp_path / "src"
+    source_dir.mkdir()
     dest_dir = tmp_path / "dst"
 
     seen = []
@@ -105,7 +106,7 @@ def test_backup_repeated_honors_quiet_lock_env(monkeypatch, tmp_path):
         max_runs=1,
     )
 
-    assert seen == [False]
+    assert seen == [False, False]
 
 
 def test_try_acquire_lock_uses_portalocker(monkeypatch, tmp_path):

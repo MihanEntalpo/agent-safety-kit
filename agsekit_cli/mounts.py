@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+
+import click
 import shlex
 import subprocess
 from pathlib import Path
@@ -63,6 +65,33 @@ def find_mount_by_source(mounts: Iterable[MountConfig], source: Path) -> Optiona
         if mount.source == normalized:
             return mount
     return None
+
+
+def select_backup_mount(
+    mounts: Iterable[MountConfig], source: Optional[Path], vm: Optional[str],
+    target: Optional[Path], *, non_interactive: bool,
+) -> MountConfig:
+    from .interactive import is_interactive_terminal
+
+    candidates = [
+        mount for mount in mounts
+        if (source is None or mount.source == normalize_path(source))
+        and (vm is None or mount.vm_name == vm)
+        and (target is None or mount.target == normalize_path(target))
+    ]
+    # Equivalent jobs may appear on multiple VMs.
+    unique = {(mount.source, mount.backup): mount for mount in candidates}
+    if not unique:
+        raise click.ClickException(tr("backup.mount_selection_missing", source=source, vm=vm, target=target))
+    if len(unique) == 1:
+        return next(iter(unique.values()))
+    click.echo(tr("backup.mount_selection_intro"))
+    for index, mount in enumerate(unique.values(), 1):
+        click.echo(f"{index}. {mount.source} → {mount.vm_name}:{mount.target} → {mount.backup}")
+    if non_interactive or not is_interactive_terminal():
+        raise click.ClickException(tr("backup.mount_selection_required"))
+    choice = click.prompt(tr("backup.mount_selection_prompt"), type=click.IntRange(1, len(unique)))
+    return list(unique.values())[choice - 1]
 
 
 def find_mount_by_path(mounts: Iterable[MountConfig], source: Path) -> Optional[MountConfig]:
@@ -153,8 +182,12 @@ def _extract_registered_mounts(raw_mounts: object) -> list[RegisteredMount]:
             if isinstance(value, dict):
                 # Nested mappings can mix both styles, so keep checking the
                 # explicit aliases before descending recursively.
-                nested_source = _extract_path_from_mapping(value, _MOUNT_SOURCE_KEYS) or keyed_source
+                nested_source = _extract_path_from_mapping(value, _MOUNT_SOURCE_KEYS)
                 nested_target = _extract_path_from_mapping(value, _MOUNT_TARGET_KEYS)
+                if nested_source is not None:
+                    nested_target = nested_target or keyed_source
+                elif nested_target is not None:
+                    nested_source = keyed_source
                 if nested_source is not None or nested_target is not None:
                     mounts.append((nested_source, nested_target))
                     continue
@@ -180,7 +213,7 @@ def load_multipass_mounts(*, debug: bool = False) -> Dict[str, Set[RegisteredMou
     except json.JSONDecodeError as exc:
         raise MultipassError(tr("mounts.info_parse_failed")) from exc
 
-    info = payload.get("info")
+    info = payload.get("info") if isinstance(payload, dict) else None
     if not isinstance(info, dict):
         raise MultipassError(tr("mounts.info_parse_failed"))
 
@@ -196,13 +229,7 @@ def load_multipass_mounts(*, debug: bool = False) -> Dict[str, Set[RegisteredMou
 
 def is_mount_registered(mount: MountConfig, mounted_by_vm: Dict[str, Set[RegisteredMount]]) -> bool:
     for source, target in mounted_by_vm.get(mount.vm_name, set()):
-        if source is not None and target is not None:
-            if source == mount.source and target == mount.target:
-                return True
-            continue
-        if target is not None and target == mount.target:
-            return True
-        if source is not None and source == mount.source:
+        if source == mount.source and target == mount.target:
             return True
     return False
 

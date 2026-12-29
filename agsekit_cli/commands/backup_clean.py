@@ -9,12 +9,12 @@ from . import non_interactive_option
 from ..backup import clean_backups
 from ..config import ConfigError
 from ..i18n import tr
-from ..mounts import find_mount_by_source, load_mounts_from_config
+from ..mounts import select_backup_mount, load_mounts_from_config
 
 
 @click.command(name="backup-clean", help=tr("backup_clean.command_help"))
 @non_interactive_option
-@click.argument("mount_source", type=click.Path(file_okay=False, path_type=Path))
+@click.argument("mount_source", required=False, type=click.Path(file_okay=False, path_type=Path))
 @click.argument("keep", required=False, default=50, type=int)
 @click.argument(
     "method",
@@ -22,6 +22,8 @@ from ..mounts import find_mount_by_source, load_mounts_from_config
     default="thin",
     type=click.Choice(["tail", "thin"], case_sensitive=False),
 )
+@click.option("--vm", help=tr("run.option_vm"))
+@click.option("--mount-target", type=click.Path(path_type=Path), help=tr("run.option_mount_target"))
 @click.option(
     "config_path",
     "--config",
@@ -31,15 +33,15 @@ from ..mounts import find_mount_by_source, load_mounts_from_config
     help=tr("config.option_path"),
 )
 def backup_clean_command(
-    mount_source: Path,
+    mount_source: Optional[Path],
     keep: int,
     method: str,
     config_path: Optional[str],
     non_interactive: bool,
+    vm: Optional[str],
+    mount_target: Optional[Path],
 ) -> None:
     """Clean old backup snapshots for a mount."""
-    # not used parameter, explicitly removing it so IDEs/linters do not complain
-    del non_interactive
 
     if keep < 0:
         raise click.ClickException(tr("backup_clean.keep_non_negative"))
@@ -49,9 +51,7 @@ def backup_clean_command(
     except ConfigError as exc:
         raise click.ClickException(str(exc))
 
-    mount_entry = find_mount_by_source(mounts, mount_source)
-    if mount_entry is None:
-        raise click.ClickException(tr("backup_clean.mount_missing", source=mount_source))
+    mount_entry = select_backup_mount(mounts, mount_source, vm, mount_target, non_interactive=non_interactive)
 
     backup_dir = mount_entry.backup
     if not backup_dir.exists():
@@ -68,7 +68,7 @@ def backup_clean_command(
             interval_minutes=mount_entry.interval_minutes,
             on_remove=report_removal,
         )
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc))
 
     if not removed:

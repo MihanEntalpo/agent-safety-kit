@@ -222,13 +222,12 @@ def resolve_config_path(explicit_path: Optional[Path] = None) -> Path:
 
 def load_config(path: Optional[Path] = None) -> Dict[str, Any]:
     config_path = resolve_config_path(path)
-    if not config_path.exists():
-        raise ConfigError(tr("config.file_not_found", path=config_path), path=config_path)
-
     try:
         with config_path.open("r", encoding="utf-8") as handle:
             data = yaml.safe_load(handle) or {}
-    except yaml.YAMLError as exc:
+    except FileNotFoundError as exc:
+        raise ConfigError(tr("config.file_not_found", path=config_path), path=config_path) from exc
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ConfigError(
             tr("config.parse_error", error=str(exc)),
             path=config_path,
@@ -1030,6 +1029,33 @@ def _normalize_vm_allowed_agents(
     return normalized
 
 
+def paths_overlap(first: Path, second: Path) -> bool:
+    first, second = first.resolve(), second.resolve()
+    return first == second or first in second.parents or second in first.parents
+
+
+def validate_backup_paths(source: Path, destination: Path) -> None:
+    if paths_overlap(source, destination):
+        raise ConfigError(tr("backup.paths_overlap", source=source, destination=destination))
+
+
+def _validate_mount_backups(mounts: List[MountConfig]) -> None:
+    for index, mount in enumerate(mounts):
+        for other in mounts:
+            validate_backup_paths(other.source, mount.backup)
+        for other in mounts[:index]:
+            if not paths_overlap(mount.backup, other.backup):
+                continue
+            if mount.source == other.source and mount.backup.resolve() == other.backup.resolve():
+                if (mount.interval_minutes, mount.max_backups, mount.backup_clean_method) == (
+                    other.interval_minutes, other.max_backups, other.backup_clean_method
+                ):
+                    continue
+            raise ConfigError(tr("backup.destination_conflict",
+                                 source=mount.source, destination=mount.backup,
+                                 other_source=other.source, other_destination=other.backup))
+
+
 def load_mounts_config(config: Dict[str, Any]) -> List[MountConfig]:
     raw_mounts = config.get("mounts") or []
     if not isinstance(raw_mounts, list):
@@ -1076,7 +1102,7 @@ def load_mounts_config(config: Dict[str, Any]) -> List[MountConfig]:
             backup = (
                 _ensure_path(backup_raw, f"mounts[{index}].backup")
                 if backup_raw
-                else _default_backup(source, backups_root_folder)
+                else _default_backup(source, backups_root_folder).resolve()
             )
             interval_minutes = _normalize_interval(entry.get("interval"))
             max_backups = _normalize_max_backups(entry.get("max_backups"), index + 1)
@@ -1110,4 +1136,5 @@ def load_mounts_config(config: Dict[str, Any]) -> List[MountConfig]:
                 block_name=str(index + 1),
             )
 
+    _validate_mount_backups(mounts)
     return mounts

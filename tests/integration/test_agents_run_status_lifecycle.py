@@ -83,8 +83,7 @@ def agent_env(tmp_path_factory):
             "base_dir": base_dir,
         }
     finally:
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)
         if base_dir.exists():
             for entry in base_dir.glob("**/*"):
                 if entry.is_file():
@@ -178,7 +177,13 @@ def test_run_auto_mount_and_disable_backups(agent_env) -> None:
     )
     assert result.returncode == 0
     assert not (backup / "backup.log").exists()
-    assert not (backup / "backup.pid").exists()
+    assert not (backup / "backup-worker.pid").exists()
+    # --disable-backups skips the background loop. An empty chain still gets
+    # a blocking initial snapshot with its own operation lock.
+    snapshots = [path for path in backup.iterdir()
+                 if path.is_dir() and (path / f".inodes-{path.name}").is_file()]
+    assert len(snapshots) == 1
+    assert (snapshots[0] / "file.txt").read_text(encoding="utf-8") == "content"
 
 
 def test_status_reports_running_agent(agent_env) -> None:

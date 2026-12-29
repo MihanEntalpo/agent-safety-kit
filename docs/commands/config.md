@@ -79,3 +79,5 @@ Opens the host-side configuration file resolved by `--config`, `CONFIG_PATH`, or
 
 - [Getting started](../getting-started.md)
 - [Configuration](../configuration.md)
+
+The configuration wizard validates backup destinations before saving the YAML.

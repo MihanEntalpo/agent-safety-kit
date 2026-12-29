@@ -173,3 +173,94 @@ def test_install_sh_installs_agsekit_after_auto_installing_python_in_debian_cont
         assert "agsekit installed." in output
     finally:
         _run(["docker", "rm", "-f", container_name], check=False)
+
+
+def test_p1_18_reinstall_under_different_real_python_restores_previous_installation_on_failure(tmp_path):
+    """Exercise the full installer with two real interpreters and a local project wheel."""
+    selected = Path(sys._base_executable).resolve()
+    # pyenv lays out interpreters as <versions>/<version>/bin/python.
+    candidates = [selected, *selected.parent.parent.parent.glob("*/bin/python"), Path("/usr/bin/python3")]
+    for version in range(9, 15):
+        executable = shutil.which(f"python3.{version}")
+        if executable:
+            candidates.append(Path(executable))
+
+    interpreters = {}
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        probe = _run([str(candidate), "-I", "-c",
+                      "import sys, venv, ensurepip; print('.'.join(map(str,sys.version_info[:2])))"], check=False)
+        if probe.returncode == 0 and tuple(map(int, probe.stdout.strip().split("."))) >= (3, 9):
+            interpreters.setdefault(probe.stdout.strip(), candidate.resolve())
+        if len(interpreters) == 2:
+            break
+    if len(interpreters) < 2:
+        pytest.skip("Two supported Python minor versions with venv and ensurepip are required")
+    first_python, second_python = interpreters.values()
+
+    wheel_dir = tmp_path / "wheels"
+    wheel_dir.mkdir()
+    _run([sys.executable, "-m", "pip", "wheel", ".", "--no-deps", "-w", str(wheel_dir)],
+         cwd=REPO_ROOT)
+    wheel = next(wheel_dir.glob("agsekit-*.whl"))
+    install_home = tmp_path / "home"
+    install_home.mkdir()
+    managed_venv = install_home / ".local/share/agsekit/venv"
+    launcher = install_home / ".local/bin/agsekit"
+
+    # Emulate the active project's venv with an actual temporary venv. A pyenv
+    # shim in PATH also exposes an incorrect command until the installer adjusts PATH.
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    shim = shims / "agsekit"
+    shim.write_text("#!/bin/sh\nexit 99\n")
+    shim.chmod(0o755)
+    (install_home / ".bashrc").write_text(f'export PATH="{shims}:$PATH"\n')
+    first_project, second_project = tmp_path / "project-a", tmp_path / "project-b"
+    for python, project in ((first_python, first_project), (second_python, second_project)):
+        _run([str(python), "-I", "-m", "venv", "--without-pip", str(project)])
+
+    def installer_env(project, package):
+        env = _clean_env({
+            "HOME": str(install_home),
+            "SHELL": "/bin/bash",
+            "PATH": os.pathsep.join([str(project / "bin"), str(shims), os.environ["PATH"]]),
+            "AGSEKIT_PACKAGE": str(package),
+            "VIRTUAL_ENV": str(project),
+            "CONFIG_PATH": str(install_home / ".config/agsekit/config.yaml"),
+        })
+        env.update(PYTHONHOME="", PYTHONPATH="")
+        return env
+
+    def installed_base():
+        result = _run([str(managed_venv / "bin/python"), "-I", "-c",
+                       "import os,sys; print(os.path.realpath(sys._base_executable))"])
+        return Path(result.stdout.strip())
+
+    _run(["/bin/sh", str(INSTALL_SCRIPT)], env=installer_env(first_project, wheel))
+    assert installed_base() == first_python
+    first_project.rename(tmp_path / "removed-first-project-venv")
+    _run([str(launcher), "--help"], env=installer_env(first_project, wheel))
+
+    # Pip really fails because the requested distribution does not exist.
+    missing = tmp_path / "agsekit-0.0.0-py3-none-any.whl"
+    failed = _run(["/bin/sh", str(INSTALL_SCRIPT)],
+                  env=installer_env(second_project, missing), check=False)
+    assert failed.returncode != 0
+    assert str(second_python) in failed.stdout
+    assert missing.name in failed.stdout + failed.stderr
+    assert installed_base() == first_python
+    _run([str(launcher), "--help"], env=installer_env(second_project, wheel))
+    assert not list(managed_venv.parent.glob("venv-rollback.*"))
+
+    _run(["/bin/sh", str(INSTALL_SCRIPT)], env=installer_env(second_project, wheel))
+    assert installed_base() == second_python
+    second_project.rename(tmp_path / "removed-second-project-venv")
+    # The stable launcher still works after both project environments disappear
+    # and after the simulated shim is placed at the beginning of PATH.
+    _run([str(launcher), "--help"], env=installer_env(first_project, wheel))
+    shell = _run(["/bin/bash", "-c", '. "$HOME/.bashrc"; command -v agsekit; agsekit --help'],
+                 env=installer_env(first_project, wheel))
+    assert shell.stdout.splitlines()[0] == str(launcher)
+    assert not list(managed_venv.parent.glob("venv-rollback.*"))

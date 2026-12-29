@@ -17,6 +17,8 @@ from ..config import (
     DEFAULT_STATE_FILE_PATH,
     DEFAULT_VERSION_CHECK_INTERVAL_SEC,
     agent_runtime_binary,
+    ConfigError,
+    load_mounts_config,
     resolve_config_path,
 )
 from ..interactive import is_interactive_terminal
@@ -551,8 +553,6 @@ def config_gen_command(config_path: Optional[str], overwrite: bool, non_interact
         click.echo(tr("config_gen.destination_exists", path=destination))
         return
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-
     config_data: Dict[str, object] = {}
     if global_config:
         config_data["global"] = global_config
@@ -562,6 +562,12 @@ def config_gen_command(config_path: Optional[str], overwrite: bool, non_interact
     if agents:
         config_data["agents"] = agents
 
+    try:
+        load_mounts_config(config_data)
+    except ConfigError as exc:
+        raise click.ClickException(str(exc))
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(
         yaml.safe_dump(config_data, sort_keys=False, allow_unicode=True),
         encoding="utf-8",

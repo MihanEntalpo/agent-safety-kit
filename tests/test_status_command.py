@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import agsekit_cli.commands.status as status_module
+from agsekit_cli.backup import write_inode_snapshot
 from agsekit_cli.config import AGENT_RUNTIME_BINARIES
 from agsekit_cli.commands.status import status_command
 
@@ -51,7 +52,9 @@ def test_status_command_prints_vm_mount_agent_info(monkeypatch, tmp_path):
     source_dir.mkdir()
     backup_dir = tmp_path / "backups"
     backup_dir.mkdir()
-    (backup_dir / datetime.now().strftime("%Y%m%d-%H%M%S")).mkdir()
+    snapshot = backup_dir / datetime.now().strftime("%Y%m%d-%H%M%S")
+    snapshot.mkdir()
+    write_inode_snapshot(snapshot)
 
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, source_dir, backup_dir)
@@ -111,7 +114,9 @@ def test_status_command_uses_multipass_info_for_nested_resource_values(monkeypat
     source_dir.mkdir()
     backup_dir = tmp_path / "backups"
     backup_dir.mkdir()
-    (backup_dir / datetime.now().strftime("%Y%m%d-%H%M%S")).mkdir()
+    snapshot = backup_dir / datetime.now().strftime("%Y%m%d-%H%M%S")
+    snapshot.mkdir()
+    write_inode_snapshot(snapshot)
 
     config_path = tmp_path / "config.yaml"
     _write_config(config_path, source_dir, backup_dir)
@@ -251,7 +256,9 @@ def test_status_command_prints_plural_config_names(monkeypatch, tmp_path):
     source_dir.mkdir()
     backup_dir = tmp_path / "backups"
     backup_dir.mkdir()
-    (backup_dir / datetime.now().strftime("%Y%m%d-%H%M%S")).mkdir()
+    snapshot = backup_dir / datetime.now().strftime("%Y%m%d-%H%M%S")
+    snapshot.mkdir()
+    write_inode_snapshot(snapshot)
 
     config_path = tmp_path / "config.yaml"
     config_path.write_text(

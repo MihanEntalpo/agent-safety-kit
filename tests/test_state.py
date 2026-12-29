@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from agsekit_cli import state as state_module
+import pytest
+
+from agsekit_cli import cli, state as state_module
+from agsekit_cli.config import ConfigError
 
 
 def test_state_manager_sanitizes_invalid_payload_and_removes_unknown_fields(tmp_path, monkeypatch):
@@ -202,3 +207,49 @@ def test_refresh_configured_agent_versions_skips_custom(tmp_path, monkeypatch):
     monkeypatch.setattr(state_module, "refresh_agent_versions", lambda agent_types, **_kwargs: list(agent_types))
 
     assert state_module.refresh_configured_agent_versions(config_path) == []
+
+
+@pytest.mark.parametrize("alias", ["absolute", "relative", "symlink", "hardlink"])
+def test_cli_refuses_config_as_state_even_for_help(tmp_path, monkeypatch, capsys, alias):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.yaml"
+    state = tmp_path / "alias.yaml"
+    if alias == "absolute":
+        state = config
+    elif alias == "relative":
+        state = Path("config.yaml")
+    content = f"global:\n  state_file: {state}\nvms: {{}}\n".encode()
+    config.write_bytes(content)
+    if alias == "symlink":
+        state.symlink_to(config)
+    elif alias == "hardlink":
+        os.link(config, state)
+
+    monkeypatch.setattr(sys, "argv", ["agsekit", "run", "--config", str(config), "--help"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    assert "global.state_file" in capsys.readouterr().err
+    assert config.read_bytes() == state.read_bytes() == content
+    assert not list(tmp_path.glob("*.lock"))
+
+
+def test_default_state_path_cannot_replace_config_on_fallback(tmp_path, monkeypatch):
+    config = tmp_path / "state.yaml"
+    config.write_text("invalid: [", encoding="utf-8")
+    monkeypatch.setattr(state_module, "DEFAULT_STATE_FILE_PATH", config)
+    with pytest.raises(ConfigError, match="global.state_file"):
+        state_module.initialize_state(config)
+    assert config.read_text(encoding="utf-8") == "invalid: ["
+
+
+@pytest.mark.parametrize("content", [b"vms: {}\n", b"agents: {}\n", b"mounts: []\n", b"global: {}\n", b"vms: ["])
+def test_state_refuses_another_config_on_init_and_update(tmp_path, content):
+    state = tmp_path / "state.yaml"
+    manager = state_module.StateManager(state)
+    state.write_bytes(content)
+    with pytest.raises(ConfigError, match="global.state_file"):
+        manager.update_last_version("2.0")
+    with pytest.raises(ConfigError, match="global.state_file"):
+        state_module.StateManager(state)
+    assert state.read_bytes() == content

@@ -76,6 +76,7 @@ def test_forgecode_installer_tasks_run_via_proxychains_prefix():
 
     download_task = next(item for item in tasks if item["name"] == "Download CodeForge installer")
     run_task = next(item for item in tasks if item["name"] == "Run CodeForge installer")
+    fallback = next(item for item in tasks if item["name"].startswith("Install Forge from verified"))
     publish_task = next(item for item in tasks if item["name"] == "Publish Forge binary into VM PATH")
     verify_task = next(item for item in tasks if item["name"] == "Verify CodeForge CLI after installation")
 
@@ -83,6 +84,12 @@ def test_forgecode_installer_tasks_run_via_proxychains_prefix():
     assert run_task["ansible.builtin.command"] == "{{ proxychains_prefix }}bash /tmp/forgecode-install.sh{{ (' ' ~ requested_agent_version) if requested_agent_version else '' }}"
     assert "environment" not in download_task
     assert "environment" not in run_task
+    assert download_task["failed_when"] is False
+    assert run_task["when"] == "forgecode_download.rc == 0"
+    assert fallback["when"] == "forgecode_download.rc != 0"
+    script = fallback["ansible.builtin.shell"]
+    assert "{{ proxychains_prefix }}bash" in script
+    assert script.index("sha256sum -c forge.sha256") < script.index("install -Dm755 forge")
     assert publish_task["ansible.builtin.shell"].strip().startswith("set -euo pipefail")
     assert "$HOME/.local/bin/forge" in publish_task["ansible.builtin.shell"]
     assert "/usr/local/bin/forge" in publish_task["ansible.builtin.shell"]

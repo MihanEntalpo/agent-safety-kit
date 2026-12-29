@@ -79,8 +79,7 @@ def update_vm_env(tmp_path):
     try:
         yield vm_name, config_path
     finally:
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)
 
 
 def test_update_vm_changes_stopped_vm_without_starting_it(update_vm_env) -> None:

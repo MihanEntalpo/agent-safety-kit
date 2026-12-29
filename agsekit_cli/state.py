@@ -22,7 +22,9 @@ from .config import (
     load_agents_config,
     load_config,
     load_global_config_from_path,
+    resolve_config_path,
 )
+from .i18n import tr
 from .agents_modules import get_agent_class
 from .agent_version_sources import AgentVersionCheckError
 from .versioning import is_newer_version, latest_version_via_pip, normalize_version, runtime_version
@@ -135,19 +137,22 @@ class StateManager:
 
     def _load_state_file_locked(self, *, canonicalize: bool) -> AgsekitStateModel:
         current = normalize_version(runtime_version()) or "0"
+        content = None
         raw_payload: Any = {}
         if self.path.exists():
             try:
-                raw_payload = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
-            except Exception:
-                raw_payload = {}
+                content = self.path.read_text(encoding="utf-8")
+                raw_payload = yaml.safe_load(content) or {}
+            except (OSError, UnicodeError, yaml.YAMLError) as exc:
+                raise ConfigError(tr("config.state_read_failed", path=self.path, error=exc)) from exc
+            # Also check on each locked update, in case the file was replaced.
+            if isinstance(raw_payload, dict) and raw_payload.keys() & {"global", "vms", "mounts", "agents"}:
+                raise ConfigError(tr("config.state_is_config", path=self.path))
 
         sanitized = _sanitize_state_payload(raw_payload, current)
         state = AgsekitStateModel.model_validate(sanitized)
         rendered = _render_state(state)
-        if canonicalize and (
-            not self.path.exists() or self.path.read_text(encoding="utf-8", errors="replace") != rendered
-        ):
+        if canonicalize and content != rendered:
             self._write_state_file_locked(rendered)
         return state
 
@@ -245,9 +250,16 @@ _STATE_MANAGER: Optional[StateManager] = None
 
 def _resolve_state_path(config_path: Optional[Path]) -> Path:
     try:
-        return load_global_config_from_path(config_path, allow_missing=True).state_file
+        state_path = load_global_config_from_path(config_path, allow_missing=True).state_file
     except ConfigError:
-        return DEFAULT_STATE_FILE_PATH
+        state_path = DEFAULT_STATE_FILE_PATH
+
+    # Check the effective path even when loading the config fell back to defaults.
+    config = resolve_config_path(config_path).resolve()
+    state_path = state_path.expanduser().resolve()
+    if state_path == config or (config.exists() and state_path.exists() and state_path.samefile(config)):
+        raise ConfigError(tr("config.state_is_config", path=state_path))
+    return state_path
 
 
 def initialize_state(config_path: Optional[Path] = None) -> StateManager:

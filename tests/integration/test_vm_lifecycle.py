@@ -96,8 +96,7 @@ def _delete_if_exists(names: list[str]) -> None:
     for name in names:
         if not _instance_exists(name):
             continue
-        _run(["multipass", "delete", name], check=False)
-    _run(["multipass", "purge"], check=False)
+        _run(["multipass", "delete", "--purge", name], check=False)
 
 
 def _skip_if_multipass_unusable(result: subprocess.CompletedProcess[str]) -> None:

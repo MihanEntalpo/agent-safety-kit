@@ -91,7 +91,7 @@ def test_up_and_down_manage_vm_and_portforward_service(tmp_path, preserve_portfo
         wait_for(_service_is_active, timeout=90.0, message="portforward service did not become active after up")
         assert env_path.exists()
         env_contents = env_path.read_text(encoding="utf-8")
-        assert f"AGSEKIT_BIN={(Path.cwd().resolve() / "agsekit").resolve()}" in env_contents
+        assert f"AGSEKIT_BIN={(Path.cwd().resolve() / 'agsekit').resolve()}" in env_contents
         assert f"AGSEKIT_CONFIG={config_path.resolve()}" in env_contents
         assert f"AGSEKIT_PROJECT_DIR={Path.cwd().resolve()}" in env_contents
         assert unit_link.exists()
@@ -113,5 +113,4 @@ def test_up_and_down_manage_vm_and_portforward_service(tmp_path, preserve_portfo
         wait_for(lambda: not _service_is_active(), timeout=60.0, message="portforward service did not stop after down")
         assert unit_link.exists()
     finally:
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)

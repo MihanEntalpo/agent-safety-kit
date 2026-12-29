@@ -28,4 +28,7 @@ def backup_once_command(
     del non_interactive
 
     click.echo(tr("backup_once.running", source=source_dir, destination=dest_dir))
-    backup_once(source_dir, dest_dir, extra_excludes=list(excludes), show_progress=show_progress)
+    try:
+        backup_once(source_dir, dest_dir, extra_excludes=list(excludes), show_progress=show_progress)
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc))

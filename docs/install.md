@@ -2,9 +2,27 @@
 
 ## Contents
 
+- [Python and pyenv on Linux/macOS](#python-and-pyenv-on-linuxmacos)
 - [Linux](#linux)
 - [macOS](#macos)
 - [Windows](#windows)
+
+## Python and pyenv on Linux/macOS
+
+`install.sh` asks the Python found through PATH for its base executable (`sys._base_executable`, falling back to `sys.executable`), then checks that it runs outside a venv and meets the Python 3.9+ requirement. For older Python versions that report a copied venv executable, it also looks in `sys.base_prefix/bin`. This resolves activated project venvs and pyenv shims to the actual interpreter. If that candidate is unusable, the installer tries the next Python candidate, including standard system/Homebrew locations. Interpreter probing and venv creation ignore `PYTHONHOME` and `PYTHONPATH`.
+
+agsekit has its own venv at `~/.local/share/agsekit/venv`. Removing the original project venv or switching the selected pyenv version does not change its interpreter. Removing the **base Python installation** (including `pyenv uninstall` for that version) can still break it; recreate agsekit's venv using an available Python.
+
+The installer appends `export PATH="$HOME/.local/bin:$PATH"` after existing startup commands in the appropriate shell files, even if this directory is already in the current PATH. This gives the installed command priority over stale pyenv shims. If that export exists earlier in the file, it may be appended once more after pyenv initialization; repeated installation without other file changes adds no further lines.
+
+For the current terminal, run the commands printed by the installer:
+
+```shell
+export PATH="$HOME/.local/bin:$PATH"
+hash -r 2>/dev/null || true
+```
+
+If you later add or move `pyenv init` in your shell configuration, keep the export **after** it. To diagnose an existing installation, use `command -v agsekit`; the installer-managed command is `~/.local/bin/agsekit`.
 
 ## Linux
 
@@ -43,7 +61,8 @@ Create a venv and install agsekit:
 
 ```shell
 INSTALL_ROOT="$HOME/.local/share/agsekit" && \
-python -m venv "$INSTALL_ROOT/venv" && \
+BASE_PYTHON=$(python3 -I -c 'import os, sys; print(os.path.join(sys.base_prefix, "bin", "python%d.%d" % sys.version_info[:2]))') && \
+"$BASE_PYTHON" -I -m venv "$INSTALL_ROOT/venv" && \
 "$INSTALL_ROOT/venv/bin/python" -m pip install -U agsekit pip && \
 mkdir -p "$HOME/.local/bin" && \
 ln -s "$INSTALL_ROOT/venv/bin/agsekit" "$HOME/.local/bin"
@@ -61,6 +80,8 @@ for FILE in "$HOME/.bashrc" "$HOME/.profile" "$HOME/.zshrc" "$HOME/.zprofile"; d
     fi
 done
 ```
+
+Keep this export after any `pyenv init` commands; if an earlier copy already exists, move it to the end of the file. Then run `hash -r` or open a new terminal.
 
 ## macOS
 
@@ -98,7 +119,8 @@ Create a venv and install agsekit:
 
 ```shell
 INSTALL_ROOT="$HOME/.local/share/agsekit" && \
-python -m venv "$INSTALL_ROOT/venv" && \
+BASE_PYTHON=$(python3 -I -c 'import os, sys; print(os.path.join(sys.base_prefix, "bin", "python%d.%d" % sys.version_info[:2]))') && \
+"$BASE_PYTHON" -I -m venv "$INSTALL_ROOT/venv" && \
 "$INSTALL_ROOT/venv/bin/python" -m pip install -U agsekit pip && \
 mkdir -p "$HOME/.local/bin" && \
 ln -s "$INSTALL_ROOT/venv/bin/agsekit" "$HOME/.local/bin"
@@ -116,6 +138,8 @@ for FILE in "$HOME/.bashrc" "$HOME/.profile" "$HOME/.zshrc" "$HOME/.zprofile"; d
     fi
 done
 ```
+
+Keep this export after any `pyenv init` commands; if an earlier copy already exists, move it to the end of the file. Then run `hash -r` or open a new terminal.
 
 ## Windows
 
@@ -189,3 +213,5 @@ agsekit prepare
 ```
 
 For `up`, `create-vm`, `create-vms`, and `install-agents`, use Linux or macOS.
+
+On POSIX, reinstalling with a different base interpreter or a broken venv rebuilds the managed environment. The old environment is moved aside and restored if installation fails. The actual venv Python is checked before and after installing the package. On Windows, failures of venv creation and either pip command stop the installer before wrapper and PATH updates.

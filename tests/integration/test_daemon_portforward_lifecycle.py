@@ -37,14 +37,12 @@ def portforward_config(tmp_path_factory):
     try:
         run_cli(["create-vm", vm_name, "--config", str(config_path), "--non-interactive"], check=True)
     except Exception:
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)
         raise
     try:
         yield config_path, vm_name, None, None, None
     finally:
-        run_cmd(["multipass", "delete", vm_name], check=False)
-        run_cmd(["multipass", "purge"], check=False)
+        run_cmd(["multipass", "delete", "--purge", vm_name], check=False)
 
 
 pytestmark = pytest.mark.host_integration

@@ -35,8 +35,7 @@ def _instance_exists(name: str) -> bool:
 def _delete_if_exists(name: str) -> None:
     if not _instance_exists(name):
         return
-    run_cmd(["multipass", "delete", name], check=False)
-    run_cmd(["multipass", "purge"], check=False)
+    run_cmd(["multipass", "delete", "--purge", name], check=False)
 
 
 def _vm_bash(vm_name: str, script: str) -> str:

@@ -375,12 +375,15 @@ def _collect_running_agent_processes(vm_name: str, binaries: Sequence[str]) -> O
 
     command = [multipass_command(), "exec", vm_name, "--", "ps", "-eo", "pid=,ppid=,args="]
     debug_log_command(command)
-    result = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, UnicodeError):
+        return None
     debug_log_result(result)
     if result.returncode != 0:
         return None
@@ -391,8 +394,8 @@ def _collect_running_agent_processes(vm_name: str, binaries: Sequence[str]) -> O
         if not line:
             continue
         parts = line.split(None, 2)
-        if len(parts) != 3:
-            continue
+        if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            return None
         pid, ppid, args = parts
         matched = _match_binary(args, binaries)
         if matched:

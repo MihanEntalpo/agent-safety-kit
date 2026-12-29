@@ -38,7 +38,7 @@ from .commands.update_vm import update_vm_command
 from .commands.doctor import doctor_command
 from .commands.down import down_command
 from .commands.version import version_command
-from .config import resolve_config_path
+from .config import ConfigError, resolve_config_path
 from .i18n import set_language, tr
 from .interactive import is_interactive_terminal, run_interactive
 from .state import initialize_state
@@ -90,7 +90,12 @@ COMMANDS_WITH_DIRECT_MISSING_CONFIG_ERRORS = {
 
 
 def _has_non_interactive_flag(args: Sequence[str]) -> bool:
-    return "--non-interactive" in args
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == "--non-interactive":
+            return True
+    return False
 
 
 def _extract_command(args: Sequence[str]) -> Optional[str]:
@@ -102,6 +107,8 @@ def _extract_command(args: Sequence[str]) -> Optional[str]:
 
 def _extract_config_argument(args: Sequence[str]) -> Optional[Path]:
     for index, arg in enumerate(args):
+        if arg == "--":
+            break
         if arg == "--config" and index + 1 < len(args):
             return Path(args[index + 1])
         if arg.startswith("--config="):
@@ -174,7 +181,11 @@ def main() -> None:
     command = _extract_command(filtered_args)
     explicit_config_path = _extract_config_argument(filtered_args)
     resolved_config_path = resolve_config_path(explicit_config_path)
-    initialize_state(resolved_config_path if resolved_config_path.exists() else explicit_config_path)
+    try:
+        initialize_state(resolved_config_path if resolved_config_path.exists() else explicit_config_path)
+    except ConfigError as exc:
+        click.ClickException(str(exc)).show()
+        raise SystemExit(1) from exc
 
     if is_interactive_terminal() and not non_interactive:
         if not args:

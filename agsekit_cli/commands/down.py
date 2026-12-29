@@ -44,6 +44,10 @@ def _collect_running_configured_agents(vm_names: List[str], agents: Dict[str, Ag
             binary_to_names.setdefault(runtime_binary, []).append(agent.name)
 
         running_processes = _collect_running_agent_processes(vm_name, list(binary_to_names.keys()))
+        if running_processes is None:
+            # Report an unknown process list through the same confirmation path.
+            running_agents.append((vm_name, tr("down.process_check_failed"), "-", "-"))
+            continue
         if not running_processes:
             continue
 
@@ -67,7 +71,7 @@ def _shutdown_vms(targets: List[str], mounts: List[MountConfig], *, debug: bool)
         if state == "absent":
             click.echo(tr("down.vm_absent", vm_name=target))
             continue
-        if state in {"stopped", "suspended"}:
+        if state in {"stopped", "suspended", "deleted"}:
             click.echo(tr("down.vm_already_stopped", vm_name=target))
             continue
 
@@ -113,17 +117,20 @@ def down_command(
         except MultipassError as exc:
             raise click.ClickException(str(exc))
 
-        if not force:
-            running_agents = _collect_running_configured_agents(targets, agents)
-            if running_agents:
-                _report_running_agents(running_agents)
-                if non_interactive or not is_interactive_terminal():
-                    raise click.ClickException(tr("down.confirmation_required"))
-                if not click.confirm(tr("down.confirm_prompt"), default=False):
-                    click.echo(tr("down.cancelled"))
-                    return
-
         try:
+            states = {target: _read_vm_state(target, debug=debug) for target in targets}
+            active = [target for target, state in states.items()
+                      if state not in {"absent", "deleted", "stopped", "suspended"}]
+            if not force:
+                running_agents = _collect_running_configured_agents(active, agents)
+                if running_agents:
+                    _report_running_agents(running_agents)
+                    if non_interactive or not is_interactive_terminal():
+                        raise click.ClickException(tr("down.confirmation_required"))
+                    if not click.confirm(tr("down.confirm_prompt"), default=False):
+                        click.echo(tr("down.cancelled"))
+                        return
+
             stop_portforward_daemon(announce=debug)
             _shutdown_vms(targets, mounts, debug=debug)
         except MultipassError as exc:

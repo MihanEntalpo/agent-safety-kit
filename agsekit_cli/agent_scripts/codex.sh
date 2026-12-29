@@ -15,7 +15,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "Installing official Codex standalone package..."
-run_with_proxychains curl -fsSL https://chatgpt.com/codex/install.sh -o "$INSTALL_SCRIPT"
+if ! run_with_proxychains curl -fsSL --max-time 60 https://chatgpt.com/codex/install.sh -o "$INSTALL_SCRIPT"; then
+  run_with_proxychains curl -fsSL --max-time 60 \
+    https://raw.githubusercontent.com/openai/codex/main/scripts/install/install.sh -o "$INSTALL_SCRIPT"
+fi
 run_with_proxychains env CODEX_NON_INTERACTIVE=1 CODEX_RELEASE="$CODEX_RELEASE" sh "$INSTALL_SCRIPT"
 
 CODEX_PACKAGE_ROOT="$HOME/.codex/packages/standalone/current"

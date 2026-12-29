@@ -22,7 +22,9 @@
       ansible.builtin.include_tasks: "{{ playbook_dir }}/proxychains.yml"
 
     - name: Download CodeForge installer
-      ansible.builtin.command: "{{ proxychains_prefix }}curl -fsSL https://forgecode.dev/cli -o /tmp/forgecode-install.sh"
+      ansible.builtin.command: "{{ proxychains_prefix }}curl -fsSL --max-time 60 https://forgecode.dev/cli -o /tmp/forgecode-install.sh"
+      register: forgecode_download
+      failed_when: false
 
     - name: Remove existing Forge binary before reinstall
       ansible.builtin.shell: |
@@ -31,12 +33,60 @@
         rm -f "$HOME/.local/bin/forge"
       args:
         executable: /bin/bash
-      when: reinstall_requested
+      when: reinstall_requested and forgecode_download.rc == 0
 
     - name: Run CodeForge installer
       ansible.builtin.command: >-
         {{ proxychains_prefix }}bash /tmp/forgecode-install.sh{{ (' ' ~ requested_agent_version) if requested_agent_version else '' }}
       changed_when: true
+      when: forgecode_download.rc == 0
+
+    - name: Install Forge from verified GitHub release when the installer is unavailable
+      ansible.builtin.shell: |
+        set -euo pipefail
+        {{ proxychains_prefix }}bash -s <<'FORGE_FALLBACK'
+        set -euo pipefail
+        case "$(uname -m)" in
+          x86_64|amd64) arch=x86_64 ;;
+          aarch64|arm64) arch=aarch64 ;;
+          *) echo "Unsupported Forge architecture: $(uname -m)" >&2; exit 1 ;;
+        esac
+        api=https://api.github.com/repos/tailcallhq/forgecode/releases
+        version={{ requested_agent_version | quote }}
+        endpoint=latest
+        if [ -n "$version" ]; then endpoint="tags/v$version"; fi
+        work_dir=$(mktemp -d)
+        trap 'rm -rf "$work_dir"' EXIT
+        cd "$work_dir"
+        curl -fsSL --max-time 60 "$api/$endpoint" -o release.json
+        python3 - "$arch" "$version" <<'PY'
+        import json
+        import re
+        import sys
+
+        arch, version = sys.argv[1:]
+        with open("release.json") as source:
+            release = json.load(source)
+        if version and release["tag_name"] != "v" + version:
+            raise SystemExit("Unexpected Forge release tag")
+        name = f"forge-{arch}-unknown-linux-gnu"
+        asset = next(item for item in release["assets"] if item["name"] == name)
+        digest = asset.get("digest") or ""
+        if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+            raise SystemExit("Missing or invalid Forge release SHA-256")
+        with open("forge.sha256", "w") as sums:
+            print(digest[7:], " forge", file=sums)
+        with open("url", "w") as url:
+            print(asset["browser_download_url"], file=url)
+        PY
+        curl -fsSL --max-time 300 "$(cat url)" -o forge
+        sha256sum -c forge.sha256
+        install -Dm755 forge "$HOME/.local/bin/forge"
+        FORGE_FALLBACK
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: forgecode_download.rc != 0
 
     - name: Publish Forge binary into VM PATH
       ansible.builtin.shell: |

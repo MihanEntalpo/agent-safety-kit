@@ -12,6 +12,7 @@ scripts/build/__pycache__/
 .venv/
 dist/
 .idea/
+/.serena/
 agsekit.egg-info/
 .tmp-agent-*
 .aider*

@@ -2,25 +2,31 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import sys
 import shutil
+import stat
 import subprocess
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import log2
 from pathlib import Path
+from threading import Event
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import portalocker
 import psutil
 
+from .config import ConfigError, validate_backup_paths
 from .i18n import tr
 from .host_tools import rsync_command
 
 FilterRule = Tuple[str, str]
 BACKUP_LOCK_SLEEP_ENV_VAR = "AGSEKIT_BACKUP_LOCK_SLEEP_SECONDS"
 DEFAULT_BACKUP_LOCK_SLEEP_SECONDS = 60.0
+SNAPSHOT_FORMAT = "%Y%m%d-%H%M%S"
+SNAPSHOT_NAME = re.compile(r"([0-9]{8}-[0-9]{6})(-partial|-inprogress)?")
 
 
 @dataclass(frozen=True)
@@ -30,18 +36,26 @@ class ThinParams:
     max_intervals_space: int = 288
 
 
+class BackupCancelled(Exception):
+    pass
+
+
 class BackupLock:
     def __init__(
         self,
         dest_dir: Path,
         *,
         announce_wait: bool = True,
+        lock_name: str = "backup.pid",
+        stop_event: Optional[Event] = None,
         announce_once: bool = False,
         sleep_seconds: float = 60,
         logger: Callable[[str], None] = print,
         sleep_func: Callable[[float], None] = time.sleep,
     ) -> None:
         self.dest_dir = dest_dir
+        self.lock_name = lock_name
+        self.stop_event = stop_event
         self.announce_wait = announce_wait
         self.announce_once = announce_once
         self.sleep_seconds = sleep_seconds
@@ -51,32 +65,56 @@ class BackupLock:
 
     def __enter__(self) -> "BackupLock":
         self.dest_dir.mkdir(parents=True, exist_ok=True)
-        lock_path = self.dest_dir / "backup.pid"
-        handle = lock_path.open("a+", encoding="utf-8")
+        lock_path = self.dest_dir / self.lock_name
+        if lock_path.is_symlink() or (lock_path.exists() and not lock_path.is_file()):
+            raise ValueError(tr("backup.path_occupied", path=lock_path))
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_APPEND
+                     | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+        handle = os.fdopen(fd, "a+", encoding="utf-8")
         self._handle = handle
 
-        announced = False
-        while True:
-            if _try_acquire_lock(handle):
-                _write_lock_pid(handle)
-                return self
+        try:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(tr("backup.path_occupied", path=lock_path))
+            announced = False
+            while True:
+                if self.stop_event is not None and self.stop_event.is_set():
+                    raise BackupCancelled()
+                if _try_acquire_lock(handle):
+                    handle.seek(0)
+                    try:
+                        content = handle.read(64).strip()
+                    except UnicodeError as exc:
+                        raise ValueError(tr("backup.path_occupied", path=lock_path)) from exc
+                    if os.fstat(handle.fileno()).st_size > 64 or (content and not (content.isascii() and content.isdigit())):
+                        raise ValueError(tr("backup.path_occupied", path=lock_path))
+                    _write_lock_pid(handle)
+                    return self
 
-            pid = _read_lock_pid(handle)
-            pid_display = None
-            if pid is not None and _pid_is_ags_backup(pid):
-                pid_display = str(pid)
+                pid = _read_lock_pid(handle)
+                pid_display = None
+                if pid is not None and _pid_is_ags_backup(pid):
+                    pid_display = str(pid)
 
-            if self.announce_wait and (not announced or not self.announce_once):
-                self.logger(
-                    tr(
-                        "backup.lock_waiting",
-                        path=self.dest_dir,
-                        pid=pid_display or tr("backup.lock_pid_unknown"),
+                if self.announce_wait and (not announced or not self.announce_once):
+                    self.logger(
+                        tr(
+                            "backup.lock_waiting",
+                            path=self.dest_dir,
+                            pid=pid_display or tr("backup.lock_pid_unknown"),
+                        )
                     )
-                )
-                announced = True
+                    announced = True
 
-            self.sleep_func(self.sleep_seconds)
+                if self.stop_event is not None:
+                    self.stop_event.wait(self.sleep_seconds)
+                else:
+                    self.sleep_func(self.sleep_seconds)
+        except BaseException:
+            handle.close()
+            self._handle = None
+            raise
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         if self._handle is None:
@@ -113,7 +151,7 @@ def _read_lock_pid(handle) -> Optional[int]:
     try:
         handle.seek(0)
         content = handle.read().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return None
     if not content:
         return None
@@ -180,34 +218,64 @@ def normalize_pattern(pattern: str, rel_prefix: Path) -> str:
     return full_pattern.replace("\\", "/")
 
 
-def find_previous_backup(dest_dir: Path) -> Optional[Path]:
-    candidates = [path for path in dest_dir.iterdir() if path.is_dir()]
-    filtered: List[Path] = []
-    for path in candidates:
-        name = path.name
-        if name.endswith("-inprogress") or name.endswith("-partial"):
+def _partial_marker(path: Path) -> Path:
+    # Keep the marker outside the rsync --delete destination.
+    return path.with_name(f".{path.name}.agsekit")
+
+
+def _partial_identity(path: Path) -> bytes:
+    info = path.lstat()
+    return f"agsekit partial v1 {info.st_dev} {info.st_ino}\n".encode("ascii")
+
+
+def _manifest_name(snapshot: Path) -> str:
+    return f".inodes-{snapshot.name.removesuffix('-partial').removesuffix('-inprogress')}"
+
+
+def _snapshot_manifest(snapshot: Path) -> Optional[Path]:
+    for name in (_manifest_name(snapshot), ".inodes"):
+        manifest = snapshot / name
+        if manifest.is_symlink() or not manifest.is_file():
             continue
-        filtered.append(path)
+        pattern = re.escape(os.fsencode(name)) + rb" [0-9]+\r?\n"
+        with manifest.open("rb") as handle:
+            if any(re.fullmatch(pattern, line) for line in handle):
+                return manifest
+    return None
 
-    if not filtered:
-        return None
 
-    return sorted(filtered)[-1]
+def _is_managed_snapshot(path: Path, *, unfinished: bool = False) -> bool:
+    match = SNAPSHOT_NAME.fullmatch(path.name)
+    if not match or bool(match[2]) != unfinished:
+        return False
+    try:
+        datetime.strptime(match[1], SNAPSHOT_FORMAT)
+        if path.is_symlink() or not path.is_dir():
+            return False
+        if unfinished:
+            marker = _partial_marker(path)
+            if marker.is_symlink() or not marker.is_file():
+                return False
+            expected = _partial_identity(path)
+            with marker.open("rb") as handle:
+                return handle.read(len(expected) + 1) == expected
+
+        return _snapshot_manifest(path) is not None
+    except (OSError, ValueError):
+        return False
+
+
+def find_previous_backup(dest_dir: Path) -> Optional[Path]:
+    for path in sorted(dest_dir.iterdir(), reverse=True):
+        if _is_managed_snapshot(path):
+            return path
+    return None
 
 
 def list_backup_snapshots(dest_dir: Path) -> List[Path]:
     if not dest_dir.exists():
         return []
-
-    candidates = [path for path in dest_dir.iterdir() if path.is_dir()]
-    filtered: List[Path] = []
-    for path in candidates:
-        name = path.name
-        if name.endswith("-inprogress") or name.endswith("-partial"):
-            continue
-        filtered.append(path)
-
-    return sorted(filtered)
+    return sorted(path for path in dest_dir.iterdir() if _is_managed_snapshot(path))
 
 
 def clean_backups_tail(
@@ -230,10 +298,7 @@ def clean_backups_tail(
 
 
 def _snapshot_datetime(snapshot: Path) -> datetime:
-    try:
-        return datetime.strptime(snapshot.name, "%Y%m%d-%H%M%S")
-    except ValueError:
-        return datetime.fromtimestamp(snapshot.stat().st_mtime)
+    return datetime.strptime(snapshot.name, SNAPSHOT_FORMAT)
 
 
 def _bucket_id(age_minutes: float, interval_minutes: int) -> int:
@@ -344,6 +409,7 @@ def clean_backups(
     *,
     interval_minutes: int = 5,
     on_remove: Optional[Callable[[Path], None]] = None,
+    use_lock: bool = True,
 ) -> List[Path]:
     method = method.lower()
     if method not in {"tail", "thin"}:
@@ -352,6 +418,10 @@ def clean_backups(
     if not dest_dir.exists():
         return []
 
+    if use_lock:
+        with BackupLock(dest_dir, sleep_seconds=_backup_lock_sleep_seconds()):
+            return clean_backups(dest_dir, keep, method, interval_minutes=interval_minutes,
+                                 on_remove=on_remove, use_lock=False)
     if method == "thin":
         return clean_backups_thin(dest_dir, keep, interval_minutes, on_remove=on_remove)
 
@@ -360,26 +430,25 @@ def clean_backups(
 
 def remove_inprogress_dirs(dest_dir: Path) -> None:
     for entry in dest_dir.iterdir():
-        if entry.is_dir() and (entry.name.endswith("-inprogress") or entry.name.endswith("-partial")):
+        if _is_managed_snapshot(entry, unfinished=True):
             shutil.rmtree(entry)
+            _partial_marker(entry).unlink()
             print(tr("backup.removed_unfinished_snapshot", path=entry))
 
 
 def write_inode_snapshot(snapshot_dir: Path) -> None:
-    inodes_path = snapshot_dir / ".inodes"
-    inodes_path.touch(exist_ok=True)
+    inodes_path = snapshot_dir / _manifest_name(snapshot_dir)
+    with inodes_path.open("x", encoding="utf-8", errors="surrogateescape") as handle:
+        entries: List[Tuple[str, int]] = []
+        for dirpath, _dirnames, filenames in os.walk(snapshot_dir):
+            for filename in filenames:
+                file_path = Path(dirpath) / filename
+                rel_path = file_path.relative_to(snapshot_dir).as_posix()
+                inode = file_path.lstat().st_ino
+                entries.append((rel_path, inode))
 
-    entries: List[Tuple[str, int]] = []
-    for dirpath, _dirnames, filenames in os.walk(snapshot_dir):
-        for filename in filenames:
-            file_path = Path(dirpath) / filename
-            rel_path = file_path.relative_to(snapshot_dir).as_posix()
-            inode = file_path.lstat().st_ino
-            entries.append((rel_path, inode))
+        entries.sort(key=lambda item: item[0])
 
-    entries.sort(key=lambda item: item[0])
-
-    with inodes_path.open("w", encoding="utf-8", errors="surrogateescape") as handle:
         for rel_path, inode in entries:
             handle.write(f"{rel_path} {inode}\n")
 
@@ -463,6 +532,11 @@ def _run_rsync(command: List[str], *, show_progress: bool) -> subprocess.Complet
             stderr_chunks.append(process.stderr.read())
 
         process.wait()
+    except BaseException:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        raise
     finally:
         if process.stdout:
             process.stdout.close()
@@ -484,8 +558,11 @@ def _is_rsync_warning(returncode: int) -> bool:
     return returncode in {23, 24}
 
 
-def dry_run_has_changes(command: List[str]) -> bool:
+def dry_run_has_changes(command: List[str], *, manifest_name: Optional[str] = None) -> bool:
     result = subprocess.run(command, check=False, capture_output=True, text=True, errors="replace")
+    if result.returncode == 24:
+        print(tr("backup.rsync_warning", code=24), file=sys.stderr)
+        return True
     if result.returncode != 0:
         if result.stderr:
             print(result.stderr, file=sys.stderr, end="" if result.stderr.endswith("\n") else "\n")
@@ -500,10 +577,10 @@ def dry_run_has_changes(command: List[str]) -> bool:
         "delta-transmission ",
     )
 
-    for line in (line.strip() for line in result.stdout.splitlines()):
-        if not line or any(line.startswith(prefix) for prefix in noisy_prefixes):
+    for line in result.stdout.splitlines():
+        if not line.strip() or any(line.startswith(prefix) for prefix in noisy_prefixes):
             continue
-        if ".inodes" in line and "deleting" in line:
+        if manifest_name and line == f"*deleting   {manifest_name}":
             continue
         parts = line.split(maxsplit=1)
         if len(parts) == 2:
@@ -526,6 +603,12 @@ def backup_once(
 ) -> None:
     source_dir = source_dir.expanduser().resolve()
     dest_dir = dest_dir.expanduser().resolve()
+
+    try:
+        validate_backup_paths(source_dir, dest_dir)
+    except ConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from exc
 
     if not source_dir.is_dir():
         print(tr("backup.source_dir_missing", path=source_dir), file=sys.stderr)
@@ -561,7 +644,7 @@ def _backup_once_impl(
     show_progress: bool,
     announce_snapshot_created: bool,
 ) -> None:
-        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        timestamp = datetime.now().strftime(SNAPSHOT_FORMAT)
         remove_inprogress_dirs(dest_dir)
 
         previous_backup = find_previous_backup(dest_dir)
@@ -580,13 +663,22 @@ def _backup_once_impl(
                 extra_flags=["--dry-run", "--itemize-changes"],
             )
 
-            if not dry_run_has_changes(change_check_command):
+            manifest = _snapshot_manifest(previous_backup)
+            if not dry_run_has_changes(change_check_command, manifest_name=manifest.name if manifest else None):
                 print(tr("backup.no_changes_detected"))
                 return
 
         inprogress_dir = dest_dir / f"{timestamp}-partial"
         final_dir = dest_dir / timestamp
-        inprogress_dir.mkdir(parents=True, exist_ok=True)
+        marker = _partial_marker(inprogress_dir)
+        for path in (inprogress_dir, final_dir, marker):
+            if path.is_symlink() or path.exists():
+                print(tr("backup.path_occupied", path=path), file=sys.stderr)
+                raise SystemExit(1)
+
+        inprogress_dir.mkdir()
+        with marker.open("xb") as handle:
+            handle.write(_partial_identity(inprogress_dir))
         time.sleep(0.1)
 
         extra_flags = rsync_progress_flags() if show_progress else None
@@ -597,19 +689,23 @@ def _backup_once_impl(
         if result.returncode != 0:
             if _is_rsync_warning(result.returncode):
                 print(tr("backup.rsync_warning", code=result.returncode), file=sys.stderr)
-                if result.stderr:
-                    print(result.stderr, file=sys.stderr, end="" if result.stderr.endswith("\n") else "\n")
-            else:
-                if result.stderr:
-                    print(result.stderr, file=sys.stderr, end="" if result.stderr.endswith("\n") else "\n")
-                else:
-                    print(tr("backup.rsync_failed"), file=sys.stderr)
-                raise SystemExit(result.returncode)
+            if result.stderr:
+                print(result.stderr, file=sys.stderr, end="" if result.stderr.endswith("\n") else "\n")
+            print(tr("backup.incomplete_transfer", code=result.returncode), file=sys.stderr)
+            raise SystemExit(result.returncode)
 
+        try:
+            write_inode_snapshot(inprogress_dir)
+        except FileExistsError:
+            print(tr("backup.path_occupied", path=inprogress_dir / _manifest_name(inprogress_dir)), file=sys.stderr)
+            raise SystemExit(1)
+        if final_dir.is_symlink() or final_dir.exists():
+            print(tr("backup.path_occupied", path=final_dir), file=sys.stderr)
+            raise SystemExit(1)
         inprogress_dir.rename(final_dir)
+        marker.unlink()
         if announce_snapshot_created:
             print(tr("backup.snapshot_created", path=final_dir))
-        write_inode_snapshot(final_dir)
 
 
 def backup_repeated(
@@ -623,6 +719,7 @@ def backup_repeated(
     sleep_func: Callable[[float], None] = time.sleep,
     max_runs: Optional[int] = None,
     skip_first: bool = False,
+    stop_event: Optional[Event] = None,
 ) -> None:
     """Run backups in a loop with the given interval.
 
@@ -636,23 +733,36 @@ def backup_repeated(
     if max_backups <= 0:
         raise ValueError(tr("backup.keep_positive_required"))
 
+    source_dir, dest_dir = source_dir.expanduser().resolve(), dest_dir.expanduser().resolve()
+    validate_backup_paths(source_dir, dest_dir)
+    if not source_dir.is_dir():
+        raise ValueError(tr("backup.source_dir_missing", path=source_dir))
+
+    if stop_event is not None:
+        sleep_func = stop_event.wait
+
     announce_lock_wait = os.environ.get("AGSEKIT_BACKUP_LOCK_QUIET") != "1"
     with BackupLock(
         dest_dir,
         announce_wait=announce_lock_wait,
+        lock_name="backup-worker.pid",
+        stop_event=stop_event,
         sleep_seconds=_backup_lock_sleep_seconds(),
         sleep_func=sleep_func,
     ):
         runs_completed = 0
         first_cycle = True
-        while True:
+        while stop_event is None or not stop_event.is_set():
             if skip_first and first_cycle:
                 first_cycle = False
                 sleep_func(interval_minutes * 60)
                 continue
 
-            backup_once(source_dir, dest_dir, extra_excludes=extra_excludes, use_lock=False)
-            removed = clean_backups(dest_dir, max_backups, backup_clean_method, interval_minutes=interval_minutes)
+            with BackupLock(dest_dir, announce_wait=announce_lock_wait, sleep_seconds=_backup_lock_sleep_seconds(),
+                            stop_event=stop_event):
+                backup_once(source_dir, dest_dir, extra_excludes=extra_excludes, use_lock=False)
+                removed = clean_backups(dest_dir, max_backups, backup_clean_method,
+                                        interval_minutes=interval_minutes, use_lock=False)
             for path in removed:
                 print(tr("backup_clean.removed_snapshot", path=path))
             first_cycle = False

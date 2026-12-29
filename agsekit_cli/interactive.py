@@ -161,7 +161,8 @@ def build_backup_repeated_mount(session: InteractiveSession) -> List[str]:
         for mount in mounts
     ]
     selected: MountConfig = _select_from_list(tr("interactive.mount_backup_select"), choices)
-    return ["backup-repeated-mount", "--mount", str(selected.source), *session.config_option()]
+    return ["backup-repeated-mount", "--mount", str(selected.source), "--vm", selected.vm_name,
+            "--mount-target", str(selected.target), *session.config_option()]
 
 
 def build_backup_repeated_all(session: InteractiveSession) -> List[str]:
@@ -191,7 +192,8 @@ def build_backup_clean(session: InteractiveSession) -> List[str]:
     ]
     method = _select_from_list(tr("interactive.backup_clean_method_prompt"), method_choices)
 
-    return ["backup-clean", str(selected.source), keep_value, str(method), *session.config_option()]
+    return ["backup-clean", str(selected.source), keep_value, str(method), "--vm", selected.vm_name,
+            "--mount-target", str(selected.target), *session.config_option()]
 
 
 def build_config_example(session: InteractiveSession) -> List[str]:

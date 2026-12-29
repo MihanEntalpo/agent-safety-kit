@@ -103,3 +103,5 @@ agsekit run local-script --task check
 - [Agents](../agents.md)
 - [Networking](../networking.md)
 - [Backups](../backups.md)
+
+Before launching the agent, Multipass must confirm the exact source and target of the selected mount. An occupied target with a different source is an error. If background backups exit during the session, a warning identifies `backup.log` and the command returns a failure code after the agent exits. Debug command output shows environment variable names with masked values. An explicit empty proxychains override stays in effect when HTTP proxy is enabled.
