@@ -50,7 +50,7 @@ agsekit daemon status [--debug]
 
 На macOS:
 
-- записывает пользовательский `LaunchAgent`
+- создаёт или перезаписывает пользовательский `LaunchAgent` с `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` и при необходимости добавляет найденный каталог Multipass
 - пишет логи демона в:
   - `~/Library/Logs/agsekit/daemon.stdout.log`
   - `~/Library/Logs/agsekit/daemon.stderr.log`

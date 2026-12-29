@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import List, Optional
@@ -216,6 +217,10 @@ class LaunchdDaemonBackend(DaemonBackend):
 
     def _plist_data(self, config_path: Path, project_dir: Path) -> dict:
         agsekit_bin = self._resolve_agsekit_bin()
+        paths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        multipass = shutil.which("multipass")
+        if multipass:
+            paths.append(str(Path(multipass).absolute().parent))
         return {
             "Label": LAUNCHD_LABEL,
             "ProgramArguments": [str(agsekit_bin), "portforward", "--config", str(config_path)],
@@ -225,6 +230,7 @@ class LaunchdDaemonBackend(DaemonBackend):
             "StandardOutPath": str(self.stdout_log_path),
             "StandardErrorPath": str(self.stderr_log_path),
             "EnvironmentVariables": {
+                "PATH": ":".join(dict.fromkeys(paths)),
                 "AGSEKIT_BIN": str(agsekit_bin),
                 "AGSEKIT_CONFIG": str(config_path),
                 "AGSEKIT_PROJECT_DIR": str(project_dir),

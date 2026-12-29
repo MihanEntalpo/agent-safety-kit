@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from functools import wraps
+
 import click
 
+from ..debug import debug_scope
 from ..i18n import tr
 
 non_interactive_option = click.option(
@@ -18,4 +21,14 @@ debug_option = click.option(
     help=tr("debug.option"),
 )
 
-__all__ = ["debug_option", "non_interactive_option"]
+def backup_debug_option(command):
+    @debug_option
+    @wraps(command)
+    def run(*args, debug=False, **kwargs):
+        with debug_scope(debug):
+            return command(*args, **kwargs)
+
+    return run
+
+
+__all__ = ["backup_debug_option", "debug_option", "non_interactive_option"]

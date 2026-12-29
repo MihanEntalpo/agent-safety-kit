@@ -9,6 +9,8 @@ This page collects current limitations.
 
 ## Current Limitations
 
+- macOS may fail to route traffic from Multipass VMs through a VPN. If the LLM server is reachable from the Mac only, [forward its port into the VM](how-to.md#llm-api-over-vpn-on-macos).
+
 - There are problems with mounting folders whose paths contain non-ASCII characters; this is a Multipass issue.
 - There are problems with mounting folders whose paths contain hidden names; this is also a Multipass issue.
 - If you work with several users on one PC, you need to have roughly the same agsekit configuration, otherwise various problems are possible.

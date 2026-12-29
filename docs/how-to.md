@@ -6,6 +6,7 @@ This page collects short practical recipes that are useful in the early stage of
 
 - [Mounting Folders](#mounting-folders)
 - [Self-Hosted OpenAI-Compatible API](#self-hosted-openai-compatible-api)
+  - [LLM API over VPN on macOS](#llm-api-over-vpn-on-macos)
 - [Running codex and claude-code with Access Restrictions](#running-codex-and-claude-code-with-access-restrictions)
 
 ## Mounting Folders
@@ -25,6 +26,25 @@ OPENAI_BASE_URL=http://127.0.0.1:8080/v1 - address of your vLLM inference server
 OPENAI_API_KEY="my-very-secure-key"
 OPENAI_MODEL="Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8"
 ```
+
+### LLM API over VPN on macOS
+
+macOS may leave traffic from a Multipass VM outside the VPN. If your Mac can reach the LLM server but the VM cannot, use a reverse SSH tunnel. The agent connects to a loopback port inside the VM and the Mac connects to the server through the VPN.
+
+Connect the Mac to the VPN. In `config.yaml`, add this rule to the agent's VM under `port-forwarding`. Replace `agents-ubuntu` with your VM name and `10.42.0.15:8000` with the server address and port reachable from your Mac.
+
+```yaml
+vms:
+  agents-ubuntu:
+    port-forwarding:
+      - type: remote
+        host-addr: 10.42.0.15:8000
+        vm-addr: 127.0.0.1:8080
+```
+
+With the VM running, run `agsekit daemon install` on the Mac if you haven't installed the daemon yet. The daemon maintains the tunnel and reloads the rules when the configuration changes. Check its status with `agsekit daemon status`.
+
+For an HTTP API, set the agent's base URL to `http://127.0.0.1:8080/v1` as in the examples below. To test the tunnel, run `curl -i http://127.0.0.1:8080/v1/models` inside the VM. An HTTP 401 response means the server is reachable and requires authentication.
 
 ### Qwen
 

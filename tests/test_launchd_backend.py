@@ -1,12 +1,16 @@
 import plistlib
 import subprocess
+import pytest
 from pathlib import Path
 
 from agsekit_cli.daemon_backends import LAUNCHD_LABEL, LaunchdDaemonBackend
 from agsekit_cli.state import VERSION_CHECK_DAEMON_ENV_VAR
 
 
-def test_launchd_install_writes_plist_and_uses_expected_commands(monkeypatch, tmp_path):
+@pytest.mark.parametrize("directory", [None, "/usr/local/bin", "/opt/homebrew/bin", "/custom/bin"])
+def test_launchd_install_writes_plist_and_uses_expected_commands(monkeypatch, tmp_path, directory):
+    monkeypatch.setenv("PATH", "/unrelated")
+    monkeypatch.setattr("shutil.which", lambda name: f"{directory}/{name}" if directory else None)
     backend = LaunchdDaemonBackend()
     launch_agents_dir = tmp_path / "LaunchAgents"
     logs_dir = tmp_path / "Logs" / "agsekit"
@@ -26,7 +30,16 @@ def test_launchd_install_writes_plist_and_uses_expected_commands(monkeypatch, tm
     plist_data = plistlib.loads(plist_path.read_bytes())
     assert plist_data["Label"] == LAUNCHD_LABEL
     assert plist_data["ProgramArguments"] == ["/opt/agsekit/bin/agsekit", "portforward", "--config", str(config_path.resolve())]
-    assert plist_data["EnvironmentVariables"][VERSION_CHECK_DAEMON_ENV_VAR] == "1"
+    paths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    if directory == "/custom/bin":
+        paths.append(directory)
+    assert plist_data["EnvironmentVariables"] == {
+        "PATH": ":".join(paths),
+        "AGSEKIT_BIN": "/opt/agsekit/bin/agsekit",
+        "AGSEKIT_CONFIG": str(config_path.resolve()),
+        "AGSEKIT_PROJECT_DIR": str(tmp_path / "project"),
+        VERSION_CHECK_DAEMON_ENV_VAR: "1",
+    }
     assert plist_data["StandardOutPath"] == str(logs_dir / "daemon.stdout.log")
     assert plist_data["StandardErrorPath"] == str(logs_dir / "daemon.stderr.log")
     assert calls == [
@@ -35,6 +48,11 @@ def test_launchd_install_writes_plist_and_uses_expected_commands(monkeypatch, tm
         (["launchctl", "enable", backend.job_target], False, True),
         (["launchctl", "kickstart", "-k", backend.job_target], False, True),
     ]
+    original = plist_path.read_bytes()
+    del plist_data["EnvironmentVariables"]["PATH"]
+    plist_path.write_bytes(plistlib.dumps(plist_data))
+    backend.install(config_path, project_dir=tmp_path / "project", announce=False)
+    assert plist_path.read_bytes() == original
 
 
 def test_launchd_status_lines_include_log_paths_and_tails(monkeypatch, tmp_path):

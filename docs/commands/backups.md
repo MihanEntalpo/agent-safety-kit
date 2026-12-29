@@ -6,6 +6,10 @@ Nevertheless, backups can be launched "manually" with the available commands if 
 
 All backup commands take `.backupignore` files into account. They are structurally similar to `.gitignore` files and specify what should not be copied.
 
+On macOS, every backup and dry run automatically tries to raise the soft open file limit for rsync to 65536. The finite hard limit and the available `kern.maxfilesperproc` value cap the increase. Higher or unlimited soft limits are preserved. If the increase fails, agsekit tries a lower value and warns if rsync must continue with the original limit. The shell and hard limits stay unchanged.
+
+Use `--debug` with `backup-once`, any `backup-repeated*` command or `run` to see the limits. Background backups started by `run` write diagnostics to `backup.log`.
+
 ## Contents
 
 - [`backup-once`](#backup-once)

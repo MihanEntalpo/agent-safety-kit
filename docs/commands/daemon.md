@@ -50,7 +50,7 @@ On Linux:
 
 On macOS:
 
-- writes a user `LaunchAgent`
+- writes or replaces the user `LaunchAgent` with `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` and appends the detected Multipass directory if needed
 - stores daemon logs in:
   - `~/Library/Logs/agsekit/daemon.stdout.log`
   - `~/Library/Logs/agsekit/daemon.stderr.log`

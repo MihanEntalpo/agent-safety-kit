@@ -7,7 +7,7 @@ from typing import Optional
 
 import click
 
-from . import non_interactive_option
+from . import backup_debug_option, non_interactive_option
 
 from ..backup import BackupCancelled, backup_repeated
 from ..config import ConfigError
@@ -17,6 +17,7 @@ from ..i18n import tr
 
 @click.command(name="backup-repeated", help=tr("backup_repeated.command_help"))
 @non_interactive_option
+@backup_debug_option
 @click.option("--source-dir", required=True, type=click.Path(file_okay=False, path_type=Path), help=tr("backup_repeated.option_source_dir"))
 @click.option("--dest-dir", required=True, type=click.Path(file_okay=False, path_type=Path), help=tr("backup_repeated.option_dest_dir"))
 @click.option(
@@ -94,6 +95,7 @@ def backup_repeated_command(
 
 @click.command(name="backup-repeated-mount", help=tr("backup_repeated.mount_command_help"))
 @non_interactive_option
+@backup_debug_option
 @click.option("--mount", "mount_path", required=False, type=click.Path(file_okay=False, path_type=Path), help=tr("backup_repeated.option_mount"))
 @click.option("--vm", help=tr("run.option_vm"))
 @click.option("--mount-target", type=click.Path(path_type=Path), help=tr("run.option_mount_target"))
@@ -138,6 +140,7 @@ def backup_repeated_mount_command(mount_path: Optional[Path], config_path: Optio
 
 @click.command(name="backup-repeated-all", help=tr("backup_repeated.all_command_help"))
 @non_interactive_option
+@backup_debug_option
 @click.option(
     "config_path",
     "--config",

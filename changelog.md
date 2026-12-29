@@ -1,5 +1,10 @@
 # Agent-Safety-Kit versions history
 
+## 1.8.2 - macOS daemon and backup fixes
+
+* Set the launchd daemon PATH on installation and reinstallation so it can find Multipass and Homebrew tools on Intel and Apple Silicon Macs
+* Raise the soft open file limit for backup rsync processes on macOS to reduce “Too many open files” failures during incremental snapshots. Show limit details with `--debug`
+
 ## 1.8.1 - Backup safety, VM lifecycle and installer fixes
 
 * Reject unsafe backup paths and conflicting backup chains before copying. Prompt for a source when several match, or require an explicit selection in non-interactive mode

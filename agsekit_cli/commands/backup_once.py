@@ -6,11 +6,12 @@ import click
 
 from ..backup import backup_once
 from ..i18n import tr
-from . import non_interactive_option
+from . import backup_debug_option, non_interactive_option
 
 
 @click.command(name="backup-once", help=tr("backup_once.command_help"))
 @non_interactive_option
+@backup_debug_option
 @click.option("--source-dir", required=True, type=click.Path(file_okay=False, path_type=Path), help=tr("backup_once.option_source_dir"))
 @click.option("--dest-dir", required=True, type=click.Path(file_okay=False, path_type=Path), help=tr("backup_once.option_dest_dir"))
 @click.option(

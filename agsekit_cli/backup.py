@@ -19,6 +19,8 @@ import portalocker
 import psutil
 
 from .config import ConfigError, validate_backup_paths
+from .debug import is_debug_enabled
+from .macos_rsync import DIAGNOSTIC_PREFIX
 from .i18n import tr
 from .host_tools import rsync_command
 
@@ -504,6 +506,26 @@ def _render_progress_bar(percent: int) -> None:
 
 
 def _run_rsync(command: List[str], *, show_progress: bool) -> subprocess.CompletedProcess[str]:
+    if platform.system() != "Darwin":
+        return _execute_rsync(command, show_progress=show_progress)
+
+    # The launcher replaces itself with rsync, keeping the adjusted limit local to the child.
+    launcher = Path(__file__).with_name("macos_rsync.py")
+    warning = tr("backup.rsync_limit_warning")
+    args = [sys.executable, "-I", str(launcher), str(int(is_debug_enabled())), warning, *command]
+    result = _execute_rsync(args, show_progress=show_progress)
+    result.args = command
+    stderr = []
+    for line in result.stderr.splitlines(keepends=True):
+        if line.startswith(DIAGNOSTIC_PREFIX):
+            print(line[len(DIAGNOSTIC_PREFIX):], file=sys.stderr, end="")
+        else:
+            stderr.append(line)
+    result.stderr = "".join(stderr)
+    return result
+
+
+def _execute_rsync(command: List[str], *, show_progress: bool) -> subprocess.CompletedProcess[str]:
     if not show_progress:
         return subprocess.run(command, check=False, capture_output=True, text=True, errors="replace")
 
@@ -559,7 +581,7 @@ def _is_rsync_warning(returncode: int) -> bool:
 
 
 def dry_run_has_changes(command: List[str], *, manifest_name: Optional[str] = None) -> bool:
-    result = subprocess.run(command, check=False, capture_output=True, text=True, errors="replace")
+    result = _run_rsync(command, show_progress=False)
     if result.returncode == 24:
         print(tr("backup.rsync_warning", code=24), file=sys.stderr)
         return True

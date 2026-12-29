@@ -66,6 +66,7 @@
   "backup.rsync_failed": "Ошибка rsync",
   "backup.rsync_running": "Запускаем rsync для создания снапшота: {path}",
   "backup.rsync_warning": "rsync завершился с предупреждениями (код {code}).",
+  "backup.rsync_limit_warning": "Предупреждение: не удалось повысить лимит открытых файлов для rsync.",
   "backup.snapshot_created": "Снапшот создан: {path}",
   "backup.source_dir_missing": "Исходная директория не найдена: {path}",
   "backup.waiting_minutes": "Готово, ждём {minutes} минут",
