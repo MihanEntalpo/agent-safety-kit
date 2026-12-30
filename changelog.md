@@ -1,5 +1,9 @@
 # Agent-Safety-Kit versions history
 
+## 1.8.3 - zram installation fix
+
+* If the zram module is missing, install the matching `linux-modules-extra` package for the running VM kernel before starting `zramswap.service`
+
 ## 1.8.2 - macOS daemon and backup fixes
 
 * Set the launchd daemon PATH on installation and reinstallation so it can find Multipass and Homebrew tools on Intel and Apple Silicon Macs

@@ -1006,7 +1006,7 @@ Dependency resolution выполняется кодом до запуска play
 Особенности идемпотентности:
 - `pyenv` и `python` bundles определяют наличие pyenv по маркеру `~/.pyenv/bin/pyenv` (а не по `command -v pyenv`), чтобы повторные прогоны не зависели от shell PATH.
 - `nodejs` bundle без явной версии ставит текущую LTS-версию Node.js через `nvm version-remote --lts`, фиксирует `nvm alias default` на exact resolved version и при повторных прогонах пропускает установку, если `node` уже найден; это исключает незаметное обновление до новой LTS при очередном `up`/`create-vms`.
-- `zram` bundle устанавливает `zram-tools`, сразу запускает `zramswap.service` для создания сжатого RAM-backed swap и включает сервис для автозапуска при последующих загрузках VM.
+- `zram` bundle проверяет наличие модуля через `modinfo`. Если модуль отсутствует, устанавливает `linux-modules-extra-<версия запущенного ядра>` и повторяет проверку. Затем устанавливает `zram-tools`, запускает `zramswap.service` для создания сжатого swap в RAM и включает автозапуск службы.
 
 ### 10.3 Agent installers
 - `aider.yml`: установка точной версии `aider-chat==<version>` через `uv tool install --python 3.12 ...` с последующей проверкой бинарника `aider`; это повторяет актуальный upstream aider-install workflow и не зависит от unsupported system Python `3.13+`; сетевые шаги выполняются через `proxychains_prefix`.

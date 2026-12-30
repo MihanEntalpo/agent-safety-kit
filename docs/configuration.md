@@ -284,7 +284,7 @@ Behavior:
     * `rust` - installs rustup and Rust toolchain
     * `golang` - installs Go toolchain through apt
     * `docker` - installs Docker Engine and Docker Compose through Docker's apt repository
-    * `zram` - installs `zram-tools`, creates compressed RAM-backed swap, and enables it at boot
+    * `zram` - installs `zram-tools`, creates compressed RAM-backed swap, and enables it at boot. If the running kernel lacks the zram module, the bundle first installs the matching `linux-modules-extra` package.
 * `vms.<vm_name>.allowed_agents`
   * List of agents that are allowed to run in this VM
   * See [run](commands/run.md)

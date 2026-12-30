@@ -16,9 +16,35 @@
   gather_facts: false
   become: true
   tasks:
+    - name: Check zram support in the running kernel
+      ansible.builtin.command: modinfo -F filename zram
+      register: zram_module
+      changed_when: false
+      failed_when: zram_module.rc not in [0, 1]
+
+    - name: Install missing zram kernel module
+      when: zram_module.rc == 1
+      block:
+        - name: Identify the running kernel
+          ansible.builtin.setup:
+            gather_subset:
+              - "!all"
+              - "!min"
+              - kernel
+
+        - name: Install extra modules for the running kernel
+          ansible.builtin.apt:
+            update_cache: true
+            name: "linux-modules-extra-{{ ansible_facts.kernel }}"
+            state: present
+
+        - name: Verify that zram is available
+          ansible.builtin.command: modinfo -F filename zram
+          changed_when: false
+
     - name: Install zram tools
       ansible.builtin.apt:
-        update_cache: true
+        update_cache: "{{ zram_module.rc == 0 }}"
         name: zram-tools
         state: present
 

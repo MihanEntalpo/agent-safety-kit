@@ -62,9 +62,18 @@ def test_zram_bundle_installs_and_enables_zram_swap():
     install_play = playbook[1]
     tasks = install_play["tasks"]
 
+    check, modules = tasks[:2]
+    assert check["ansible.builtin.command"] == "modinfo -F filename zram"
+    assert check["changed_when"] is False
+    assert modules["when"] == "zram_module.rc == 1"
+    assert modules["block"][1]["ansible.builtin.apt"]["name"] == (
+        "linux-modules-extra-{{ ansible_facts.kernel }}"
+    )
+    assert modules["block"][2]["ansible.builtin.command"] == check["ansible.builtin.command"]
+
     package_task = next(item for item in tasks if item["name"] == "Install zram tools")
     assert package_task["ansible.builtin.apt"] == {
-        "update_cache": True,
+        "update_cache": "{{ zram_module.rc == 0 }}",
         "name": "zram-tools",
         "state": "present",
     }
